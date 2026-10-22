@@ -562,3 +562,11 @@ def test_docdb_system_prompt_renders():
 
     s = render_system("docdb", manifest={"tables": [{"table_name": "t_x_001"}]})
     assert "t_x_001" in s and "Reconcile against stated aggregates" in s
+
+
+def test_rubric_asks_for_verdict_first_and_specific_labels_first():
+    from rnsr.harness.prompts.base import render_system
+
+    text = render_system("docdb")
+    assert "give the verdict first" in text
+    assert "most specific label to the most general" in text and "last resort" in text

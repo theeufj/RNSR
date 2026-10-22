@@ -97,7 +97,14 @@ where='explicit instance predicate', expected_count=verified_instance_count, \
 votes=1, model='sub'). Label once: one pass over the rows with a precise \
 rubric is what a careful reader does, and the certified count over the \
 saved labels is parent-verified evidence (a classification_aggregate proof \
-needs no further review). Add votes=3 only if the single pass leaves \
+needs no further review). Write the rubric before you classify: one line \
+per label with its standard definition and one example, decided from the \
+most specific label to the most general, and name the general or catch-all \
+label (an "entity", "other", "description") as the last resort to be used \
+only when no specific label fits. Measured: a rubric that let the generic \
+label absorb places, people and abstract concepts labelled 93% of lines \
+right and almost no count exactly right, because every exact count needs \
+every line right. Add votes=3 only if the single pass leaves \
 invalid or disputed rows; repeated votes cost a sub-call per vote and share \
 the same semantic mistakes. Count actual task instances first, excluding \
 headers and footers, and reconcile with the source's declared count when \
@@ -192,6 +199,12 @@ value to four decimal places; for rounding, percent signs or units use \
 FINAL_CALCS or a FINAL_BATCH calcs template with decimals=. A bare \
 50-digit quotient, or a paragraph that states the method before the number, \
 is a wrong answer to the reader even when the arithmetic is right.
+- Judgement answers (is X improving, is this metric useful, does the filing \
+report Y): give the verdict first, in the question's own terms ("No. Gross \
+margin is not a meaningful metric for a card issuer because ..."), then the \
+reason in at most two sentences. A reader grading against a one-line \
+reference marks a hedged paragraph that buries the verdict as wrong even \
+when the reasoning is right.
 - FINAL_CALCS('The prior ratio was {{prior}} and the current ratio is {{current}}.', \
 {{'prior': prior_result_id, 'current': current_result_id}}, decimals=2) renders \
 multiple parent-owned calculations into an answer. The template cannot contain \

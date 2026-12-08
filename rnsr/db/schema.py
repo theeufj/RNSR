@@ -25,10 +25,14 @@ CORE_DDL = """
 CREATE TABLE documents (
     doc_id      TEXT PRIMARY KEY,
     source_path TEXT NOT NULL,
-    sha256      TEXT NOT NULL,
+    sha256      TEXT NOT NULL,     -- content hash: the provenance pin
     n_pages     INTEGER NOT NULL,
     parser      TEXT NOT NULL,
-    ingested_at TEXT NOT NULL
+    ingested_at TEXT NOT NULL,
+    -- Cheap path+size+mtime identity used only to skip already-ingested files
+    -- on resume. Kept separate from sha256 so that a resume check costs no
+    -- byte reads while the provenance pin stays a real content hash.
+    stat_id     TEXT
 );
 
 -- Full retained text per page; the no-eviction substrate every other
@@ -76,7 +80,8 @@ CREATE TABLE manifest_tables (
     confidence  REAL NOT NULL,
     checks_json TEXT NOT NULL,       -- {arithmetic:…, structural:…, prose:…}
     status      TEXT NOT NULL CHECK (status IN ('trusted','reextracted','untrusted')),
-    extractor   TEXT NOT NULL
+    extractor   TEXT NOT NULL,
+    stats_json  TEXT                 -- zone map: {col: {min, max, n_distinct, …}}
 );
 
 CREATE TABLE annotation_log (

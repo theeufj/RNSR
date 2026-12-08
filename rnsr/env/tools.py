@@ -13,12 +13,43 @@ llm_query/llm_map/FINAL/FINAL_VAR are installed by the child itself.
 
 from __future__ import annotations
 
+import base64
 import json
-import sqlite3
+
+
+def _resolve_providers(conn, init_msg: dict):
+    """Pick the rung 2/4 index providers, falling back to the in-artifact
+    defaults if a configured sidecar index was never built. A missing sidecar
+    must degrade to FTS5/sqlite-vec, never to an error inside the sandbox."""
+    from rnsr.db import providers
+
+    text = None
+    vector = None
+    name = init_msg.get("text_index", "fts5")
+    if name and name != "fts5":
+        candidate = providers.get_text_index(name)
+        if candidate.ready(conn):
+            text = candidate
+    name = init_msg.get("vector_index", "sqlite_vec")
+    if name and name != "sqlite_vec":
+        candidate = providers.get_vector_index(name)
+        if candidate.ready(conn):
+            vector = candidate
+    return text, vector
+
+
+def _resolve_toc(conn, init_msg: dict):
+    if not init_msg.get("route_regions"):
+        return None
+    from rnsr.env.toc import Toc
+
+    toc = Toc(conn)
+    return toc if toc.ready() else None
 
 
 def build_namespace(corpus_db: str, child, init_msg: dict) -> dict:
     from rnsr.db.artifact import CorpusDB
+    from rnsr.db.artifact import connect as artifact_connect
     from rnsr.env.annotate import Annotator
     from rnsr.env.search import Ladder
     from rnsr.env.verify import Verifier
@@ -26,15 +57,25 @@ def build_namespace(corpus_db: str, child, init_msg: dict) -> dict:
     with CorpusDB(corpus_db, mode="ro") as ro:
         manifest = ro.manifest_dict()
 
-    conn = sqlite3.connect(corpus_db)  # rw for annotations; triggers guard sources
+    # rw for annotations; triggers guard sources. busy_timeout matters here
+    # because an index build may be running against the same artifact.
+    conn = artifact_connect(corpus_db)
     from rnsr.env.lazydoc import LazyDoc
 
-    doc = LazyDoc(conn)  # bounded memory at any corpus size
+    doc = LazyDoc(conn, cache_bytes=init_msg.get("doc_cache_bytes",
+                                                 256 * 1024 * 1024))
 
+    text_provider, vector_provider = _resolve_providers(conn, init_msg)
+    toc = _resolve_toc(conn, init_msg)
     verifier = Verifier(doc)
     ladder = Ladder(
         conn=conn, doc=doc, manifest=manifest, rpc=child.rpc,
         expansion_max_rounds=init_msg.get("expansion_max_rounds", 3),
+        use_cells=init_msg.get("rung0_use_cells", True),
+        text_provider=text_provider,
+        vector_provider=vector_provider,
+        toc=toc,
+        route_regions=init_msg.get("route_regions", 0),
     )
     annotator = Annotator(
         conn, child.rpc,
@@ -74,6 +115,43 @@ def build_namespace(corpus_db: str, child, init_msg: dict) -> dict:
             return proposals if isinstance(proposals, list) else []
         except (json.JSONDecodeError, ValueError):
             return []
+
+    def provenance(doc_id=None, page=None, chunk_id=None, table=None, rowid=None,
+                   char_start=None, char_end=None) -> dict:
+        """Where did this come from? Resolves any hit back to its source.
+
+        Pass whatever a hit carries (chunk_id, or table+rowid, or doc_id+page)
+        and get the source document's path and sha256, the page, and whether a
+        retained page image exists to look at.
+        """
+        from rnsr.db import media as media_mod
+
+        return media_mod.provenance(conn, doc_id=doc_id, page=page, chunk_id=chunk_id,
+                                    table=table, rowid=rowid, char_start=char_start,
+                                    char_end=char_end)
+
+    def page_image(doc_id: str, page: int) -> bytes | None:
+        """The retained render of a page, or None if it was not kept."""
+        from rnsr.db import media as media_mod
+
+        return media_mod.page_image(conn, doc_id, page)
+
+    def reinspect(doc_id: str, page: int, prompt: str) -> str:
+        """Re-read a retained page image with the vision model.
+
+        The check that was impossible before page images were retained: when a
+        transcribed figure looks wrong, look at the actual page instead of
+        trusting the ingest-time transcription.
+        """
+        from rnsr.db import media as media_mod
+
+        png = media_mod.page_image(conn, doc_id, page)
+        if png is None:
+            return (f"NO_IMAGE: no retained page image for {doc_id} page {page}. "
+                    "Only pages transcribed by the vision model at ingest are "
+                    "retained; text-layer pages resolve through doc text instead.")
+        return child.rpc({"op": "vision", "prompt": prompt,
+                          "image_b64": base64.b64encode(png).decode()})["text"]
 
     rejections = {"n": 0}
 
@@ -144,7 +222,7 @@ def build_namespace(corpus_db: str, child, init_msg: dict) -> dict:
             "verbatim for those fields, or reconsider their answers."
         )
 
-    return {
+    namespace = {
         "db": conn,
         "doc": doc,
         "manifest": manifest,
@@ -152,6 +230,13 @@ def build_namespace(corpus_db: str, child, init_msg: dict) -> dict:
         "search": ladder.search,
         "verify": verifier.verify,
         "schema_map": schema_map,
+        "provenance": provenance,
+        "page_image": page_image,
+        "reinspect": reinspect,
         "FINAL": FINAL,  # overrides the unverified classic-mode FINAL
         "FINAL_BATCH": FINAL_BATCH,  # ditto, with per-field quote checks
     }
+    if toc is not None:
+        namespace["route"] = toc.route
+        namespace["toc"] = toc
+    return namespace

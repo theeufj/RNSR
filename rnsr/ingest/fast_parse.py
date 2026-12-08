@@ -29,7 +29,18 @@ def stat_identity(path: Path) -> str:
 FAST_PARSER_NAME = "pdfium-fast"
 
 
-def parse_pdf_fast(path: str | Path, doc_id: str | None = None) -> ParsedDocument:
+def parse_pdf_fast(path: str | Path, doc_id: str | None = None, *,
+                   content_hash: bool = True) -> ParsedDocument:
+    """Fast text-tier parse.
+
+    `content_hash=True` records a true sha256 of the file in
+    ``documents.sha256``. This path previously wrote the stat-based identity
+    into that column, which made the column's name a lie: a provenance pin
+    that changes when a file is merely touched, and does not change when the
+    bytes are edited in place. The stat identity is still computed and kept in
+    the parser field for resume-time dedupe, which is what it is good for.
+    Pass False to trade the byte read for speed at corpus scale.
+    """
     import pypdfium2 as pdfium
 
     path = Path(path)
@@ -49,12 +60,18 @@ def parse_pdf_fast(path: str | Path, doc_id: str | None = None) -> ParsedDocumen
                 scanned.append(pno + 1)
             if text.strip():
                 elements.append(Element("text", text, pno + 1))
+        if content_hash:
+            from rnsr.db.media import sha256_file
+
+            identity = sha256_file(path)
+        else:
+            identity = stat_identity(path)
         return ParsedDocument(
             doc_id=doc_id or make_doc_id(path),
             source_path=str(path),
-            sha256=stat_identity(path),
+            sha256=identity,
             n_pages=n_pages or 1,
-            parser=FAST_PARSER_NAME,
+            parser=FAST_PARSER_NAME if content_hash else f"{FAST_PARSER_NAME}+stat",
             elements=elements,
             scanned_pages=scanned,
         )

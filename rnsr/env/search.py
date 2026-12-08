@@ -33,6 +33,11 @@ class Ladder:
     rpc: object                    # Child.rpc for rungs 3/5
     expansion_max_rounds: int = 3
     sweep_chunk_batch: int = 20    # chunks per rung-5 sub-call
+    use_cells: bool = True         # rung 0 via the indexed cells projection
+    text_provider: object | None = None    # rung 2 provider; None -> FTS5
+    vector_provider: object | None = None  # rung 4 provider; None -> sqlite-vec
+    toc: object | None = None      # optional TOC router (Stage 3)
+    route_regions: int = 0         # >0 scopes rungs 2/4 to the top-N TOC regions
 
     # --- public entry --------------------------------------------------------
 
@@ -76,6 +81,85 @@ class Ladder:
     # --- rung 0: manifest-guided SQL ----------------------------------------
 
     def _rung0_sql(self, query: str, k: int) -> list[dict]:
+        """Exact lookup over extracted tables.
+
+        Prefers the indexed `cells` projection: one FTS query plus one B-tree
+        probe for the whole corpus, instead of a substring LIKE scan of every
+        candidate table.
+
+        The two paths do not have identical semantics — the projection matches
+        stemmed *tokens*, the sweep matches raw *substrings* — so an empty
+        indexed result escalates to the sweep rather than being reported as
+        "no rows". That keeps the rung's recall a superset of the pre-upgrade
+        behaviour while paying the scan only when the index found nothing.
+        """
+        if self.use_cells:
+            from rnsr.db import cells as cells_mod
+
+            if cells_mod.has_cells(self.conn):
+                hits = self._rung0_cells(query, k)
+                if hits:
+                    return hits
+        return self._rung0_sweep(query, k)
+
+    def _rung0_cells(self, query: str, k: int) -> list[dict]:
+        from rnsr.db import cells as cells_mod
+
+        terms = [t.lower() for t in _terms(query)]
+        numbers = [float(n.replace(",", "")) for n in _NUMBER.findall(query)]
+        untrusted = {t["table_name"] for t in self.manifest.get("tables", [])
+                     if t.get("status") == "untrusted"}
+        allowed = cells_mod.candidate_tables(self.manifest, numbers)
+
+        matches: list[sqlite3.Row] = []
+        matches += cells_mod.search_numbers(self.conn, numbers, limit=k * 10)
+        matches += cells_mod.search_terms(self.conn, terms, limit=k * 10)
+
+        hits: list[dict] = []
+        seen: set[tuple[str, int]] = set()
+        for m in matches:
+            table, row_id = m["table_name"], m["row_id"]
+            if table in untrusted or (table, row_id) in seen:
+                continue
+            # Zone-map pruning applies only to the numeric path: a text term
+            # can legitimately appear in a table whose numeric ranges exclude
+            # the query's numbers.
+            if allowed is not None and m["num_value"] is not None and table not in allowed:
+                continue
+            seen.add((table, row_id))
+            record = self._fetch_row(table, row_id)
+            if record is None:
+                continue
+            data_cols = {kk: vv for kk, vv in record.items()
+                         if kk not in ("rowid", "_page", "_bbox", "_extractor")
+                         and not kk.endswith("__raw")}
+            hits.append({
+                "rung": 0, "kind": "sql", "table": table, "rows": record,
+                "text": json.dumps(data_cols, default=str),
+                "score": m["score"],
+                "page": record.get("_page", m["page"]),
+                "matched_column": m["col_name"],
+                "provenance": {"table": table, "rowid": row_id,
+                               "_bbox": record.get("_bbox"),
+                               "doc_id": m["doc_id"]},
+            })
+            if len(hits) >= k:
+                break
+        return hits
+
+    def _fetch_row(self, table: str, row_id: int) -> dict | None:
+        """The authoritative typed row from the source t_* table."""
+        try:
+            cur = self.conn.execute(
+                f'SELECT rowid, * FROM "{table}" WHERE rowid = ?', (row_id,))
+        except sqlite3.Error:
+            return None
+        row = cur.fetchone()
+        if row is None:
+            return None
+        return dict(zip([d[0] for d in cur.description], row, strict=True))
+
+    def _rung0_sweep(self, query: str, k: int) -> list[dict]:
         terms = [t.lower() for t in _terms(query)]
         numbers = [n.replace(",", "") for n in _NUMBER.findall(query)]
         hits: list[dict] = []
@@ -130,24 +214,40 @@ class Ladder:
     # --- rung 1: grep with priors -------------------------------------------
 
     def _rung1_grep(self, query: str, k: int, terms: list[str] | None = None) -> list[dict]:
+        """Regex over retained text.
+
+        Streams each document in overlapping windows when the `doc` mapping
+        supports it, so peak memory is the window rather than the document;
+        offsets stay absolute, so provenance is unchanged. Falls back to
+        whole-document scanning for a plain dict.
+        """
         hits: list[dict] = []
+        stream = getattr(self.doc, "windows", None)
         for term in (terms or _terms(query)):
             try:
                 pattern = re.compile(re.escape(term), re.IGNORECASE)
             except re.error:
                 continue
-            for doc_id, text in self.doc.items():
-                for m in pattern.finditer(text):
-                    start = max(m.start() - 150, 0)
-                    end = min(m.end() + 150, len(text))
-                    hits.append({
-                        "rung": 1, "kind": "chunk", "doc_id": doc_id,
-                        "term": term, "text": text[start:end],
-                        "provenance": {"doc_id": doc_id, "char_start": m.start(),
-                                       "char_end": m.end()},
-                    })
+            for doc_id in self.doc:
+                spans = (stream(doc_id) if stream is not None
+                         else [(0, self.doc[doc_id])])
+                for base, text in spans:
+                    for m in pattern.finditer(text):
+                        start = max(m.start() - 150, 0)
+                        end = min(m.end() + 150, len(text))
+                        hits.append({
+                            "rung": 1, "kind": "chunk", "doc_id": doc_id,
+                            "term": term, "text": text[start:end],
+                            "provenance": {"doc_id": doc_id,
+                                           "char_start": base + m.start(),
+                                           "char_end": base + m.end()},
+                        })
+                        if len(hits) >= k * 3:
+                            break
                     if len(hits) >= k * 3:
                         break
+                if len(hits) >= k * 3:
+                    break
         # dedupe overlapping windows, keep earliest per (doc, region)
         seen: set[tuple] = set()
         unique = []
@@ -161,17 +261,38 @@ class Ladder:
     # --- rung 2: FTS5 --------------------------------------------------------
 
     def _rung2_fts(self, query: str, k: int) -> list[dict]:
-        from rnsr.db import fts
+        """Lexical top-k. The provider (FTS5 or Tantivy) is interchangeable;
+        both return the field set `rnsr.db.fts.match` defines."""
+        if self.text_provider is not None:
+            raw = self.text_provider.search(self.conn, query, k)
+        else:
+            from rnsr.db import fts
 
-        terms = _terms(query)
-        match_query = " OR ".join(terms) if terms else query
-        return [{
+            terms = _terms(query)
+            raw = fts.match(self.conn, " OR ".join(terms) if terms else query, k)
+        hits = [{
             "rung": 2, "kind": "chunk", "doc_id": h["doc_id"], "page": h["page"],
             "text": h["text"], "score": h["score"],
             "heading_path": h["heading_path"],
             "provenance": {"doc_id": h["doc_id"], "chunk_id": h["chunk_id"],
                            "char_start": h["char_start"], "char_end": h["char_end"]},
-        } for h in fts.match(self.conn, match_query, k)]
+        } for h in raw]
+        return self._scope_to_regions(query, hits, k)
+
+    def _scope_to_regions(self, query: str, hits: list[dict], k: int) -> list[dict]:
+        """Reorder hits toward the TOC regions a query routes to (Stage 3).
+
+        Routing only *reprioritizes*: nothing is dropped, so a needle in a
+        low-scoring region is still reachable. Inactive unless a TOC is
+        attached and route_regions > 0.
+        """
+        if self.toc is None or self.route_regions <= 0 or not hits:
+            return hits
+        try:
+            scoped = self.toc.scope_hits(query, hits, regions=self.route_regions)
+        except Exception:      # routing must never break a search
+            return hits
+        return scoped[:k] if len(scoped) > k else scoped
 
     # --- rung 3: sub-LM expansion loop ---------------------------------------
 
@@ -211,16 +332,18 @@ class Ladder:
         """Semantic top-k over the lazy int8 cache; first use pays the
         embedding cost once per corpus (§5). Requires the parent to expose
         an 'embed' RPC handler — raises otherwise (auto-escalation skips)."""
-        from rnsr.env.embeddings import EmbeddingStore
-
         def embed(texts: list[str]) -> list[list[float]]:
             return self.rpc({"op": "embed", "texts": texts})["vectors"]
 
-        store = EmbeddingStore(self.conn)
-        if not store.ready():
-            stats = store.ensure(embed, model="role:embed")
+        provider = self.vector_provider
+        if provider is None:
+            from rnsr.db.providers import SqliteVecVectorIndex
+
+            provider = SqliteVecVectorIndex()
+        if not provider.ready(self.conn):
+            stats = provider.ensure(self.conn, embed, "role:embed")
             self._log(4, f"(built cache: {stats})", 0)
-        scored = store.knn(embed([query])[0], k)
+        scored = provider.knn(self.conn, embed([query])[0], k)
         if not scored:
             return []
         ids = [cid for cid, _ in scored]
@@ -228,12 +351,13 @@ class Ladder:
         rows = {r[0]: r for r in self.conn.execute(
             f"SELECT chunk_id, doc_id, page, char_start, char_end, text "
             f"FROM chunks WHERE chunk_id IN ({marks})", ids)}
-        return [{
+        hits = [{
             "rung": 4, "kind": "chunk", "doc_id": rows[cid][1],
             "page": rows[cid][2], "text": rows[cid][5], "score": score,
             "provenance": {"doc_id": rows[cid][1], "chunk_id": cid,
                            "char_start": rows[cid][3], "char_end": rows[cid][4]},
         } for cid, score in scored if cid in rows]
+        return self._scope_to_regions(query, hits, k)
 
     # --- rung 5: exhaustive sweep (opt-in) ------------------------------------
 

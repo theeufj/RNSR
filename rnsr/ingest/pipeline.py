@@ -9,12 +9,13 @@ no silent failures (§3.3).
 from __future__ import annotations
 
 import json
+import sqlite3
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
 from rnsr.config import Settings
-from rnsr.db import fts, schema
+from rnsr.db import cells, fts, media, schema
 from rnsr.db.artifact import CorpusDB
 from rnsr.ingest.chunk import chunk_document
 from rnsr.ingest.dispatch import parse_any
@@ -48,6 +49,7 @@ class IngestReport:
     skipped_stages: list[str] = field(default_factory=list)
     scanned_pages_transcribed: int = 0
     scanned_pages_untranscribed: list[dict] = field(default_factory=list)  # visible gaps
+    page_images_retained: int = 0
 
     @property
     def validation_pass_rate(self) -> float:
@@ -68,9 +70,56 @@ class IngestReport:
                 "skipped_stages": self.skipped_stages,
                 "scanned_pages_transcribed": self.scanned_pages_transcribed,
                 "scanned_pages_untranscribed": self.scanned_pages_untranscribed,
+                "page_images_retained": self.page_images_retained,
             },
             indent=2,
         )
+
+
+def _register_source(conn, config: Settings, parsed: ParsedDocument, src: Path) -> None:
+    """Record the source document as retained provenance.
+
+    By default this is a reference (path + sha256): the artifact stays small
+    but a user can always be pointed back at the original file, and the pin
+    detects it changing. `retain_source_documents` inlines the bytes for a
+    fully self-contained artifact.
+    """
+    try:
+        sha = media.put_reference(
+            conn, src, kind=media.SOURCE_DOCUMENT,
+            mime="application/pdf" if str(src).lower().endswith(".pdf")
+            else "application/octet-stream",
+            inline=config.retain_source_documents)
+        media.link(conn, sha, role=media.SOURCE_DOCUMENT, doc_id=parsed.doc_id,
+                   detail={"parser": parsed.parser, "n_pages": parsed.n_pages,
+                           "content_sha256": parsed.sha256})
+    except (OSError, sqlite3.Error):
+        pass          # provenance is additive; never fail an ingest over it
+
+
+def _retain_page_images(conn, parsed: ParsedDocument, src: Path,
+                        transcriptions: dict[int, dict | None]) -> int:
+    """Keep the rendered image each VLM transcription was derived from.
+
+    Without this the transcription is the only record of a scanned page, so a
+    misread cannot be detected or corrected later — the retained-source
+    guarantee would hold for text-layer documents and quietly fail for scans.
+    """
+    from rnsr.ingest.llm_hooks import rasterize_page
+
+    kept = 0
+    for page in sorted(transcriptions):
+        try:
+            png = rasterize_page(src, page)
+            sha = media.put_bytes(conn, png, kind=media.PAGE_IMAGE, mime="image/png",
+                                  ref_path=str(src))
+            media.link(conn, sha, role="transcription_source", doc_id=parsed.doc_id,
+                       page=page,
+                       detail={"transcribed": transcriptions[page] is not None})
+            kept += 1
+        except Exception:      # noqa: BLE001 — a render failure must not stop ingest
+            continue
+    return kept
 
 
 def _merge_transcriptions(parsed: ParsedDocument,
@@ -237,6 +286,10 @@ def ingest(
     tmp_db.unlink(missing_ok=True)
     corpus = CorpusDB.create(tmp_db)
     conn = corpus.conn
+    if config.build_cells:
+        cells.create_cells(conn)
+    if config.retain_page_images or config.retain_source_documents:
+        media.create_media_tables(conn)
     try:
         seen_ids: set[str] = set()
         for src in sources:
@@ -246,9 +299,15 @@ def ingest(
                 parsed.doc_id = f"{parsed.doc_id}_{len(seen_ids)}"
             seen_ids.add(parsed.doc_id)
 
+            if config.retain_source_documents or config.retain_page_images:
+                _register_source(conn, config, parsed, src)
+
             if parsed.scanned_pages:
                 if transcriber is not None:
                     transcriptions = transcriber(src, parsed.scanned_pages)
+                    if config.retain_page_images:
+                        report.page_images_retained += _retain_page_images(
+                            conn, parsed, src, transcriptions)
                     failed = _merge_transcriptions(parsed, transcriptions)
                     report.scanned_pages_transcribed += (
                         len(parsed.scanned_pages) - len(failed))
@@ -267,7 +326,8 @@ def ingest(
             page_texts = {p.page: p.text for p in pages}
 
             conn.execute(
-                "INSERT INTO documents VALUES (?,?,?,?,?,?)",
+                "INSERT INTO documents (doc_id, source_path, sha256, n_pages, "
+                "parser, ingested_at) VALUES (?,?,?,?,?,?)",
                 (parsed.doc_id, parsed.source_path, parsed.sha256, parsed.n_pages,
                  parsed.parser, datetime.now(UTC).isoformat()),
             )
@@ -295,7 +355,11 @@ def ingest(
                     coerce_threshold=config.coerce_threshold,
                     style_overrides=validation.style_overrides,
                 )
-                write_table_manifest(conn, built, validation, status)
+                stats = None
+                if config.build_cells:
+                    cells.index_table(conn, built.name, parsed.doc_id)
+                    stats = cells.column_stats(conn, built.name)
+                write_table_manifest(conn, built, validation, status, stats=stats)
                 report.tables.append(TableReport(
                     name=built.name, doc_id=parsed.doc_id, status=status,
                     confidence=round(validation.confidence, 4),
@@ -305,6 +369,8 @@ def ingest(
                 ))
 
         report.n_chunks = fts.populate_fts(conn)
+        if config.build_cells:
+            cells.rebuild_fts(conn)
         write_corpus_manifest(corpus, PARSER_NAME)
         schema.finalize_corpus(conn)
         conn.commit()

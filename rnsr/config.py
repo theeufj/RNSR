@@ -58,6 +58,18 @@ class Settings:
     expansion_max_rounds: int = 3
     rescore_candidates: int = 4000      # int8 KNN pool rescored at fp32 (rung 4)
 
+    # --- storage upgrade (docs/engine-poc-plan.md) ---
+    # Every new index path is flagged so the pre-upgrade behaviour stays
+    # reachable for A/B measurement; defaults are the measured-better path.
+    build_cells: bool = True            # derived indexed cells projection at ingest
+    rung0_use_cells: bool = True        # rung 0 via cells+FTS instead of LIKE sweeps
+    text_index: str = "fts5"            # fts5 | tantivy   (rung 2 provider)
+    vector_index: str = "sqlite_vec"    # sqlite_vec | usearch  (rung 4 provider)
+    retain_page_images: bool = True     # keep transcribed page images in the artifact
+    retain_source_documents: bool = False   # inline source bytes (else reference+sha256)
+    doc_cache_bytes: int = 256 * 1024 * 1024   # LazyDoc budget, bytes not documents
+    route_regions: int = 0              # >0 scopes rungs 2/4 to the top-N TOC regions
+
     # --- misc ---
     llm_seed: int = 42
     run_dir: Path = field(default_factory=lambda: Path("runs"))
@@ -76,7 +88,9 @@ class Settings:
             raw = os.environ.get(_ENV_PREFIX + f.name.upper())
             if raw is None or raw == "":
                 continue
-            if f.type in ("int",):
+            if f.type in ("bool",):
+                kwargs[f.name] = raw.strip().lower() in ("1", "true", "yes", "on")
+            elif f.type in ("int",):
                 kwargs[f.name] = int(raw)
             elif f.type in ("float",):
                 kwargs[f.name] = float(raw)

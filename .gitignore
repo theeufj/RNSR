@@ -69,6 +69,8 @@ dmypy.json
 # Benchmarks (large files)
 benchmark_results/
 *.db
+# Synthetic benchmark corpora and their sidecar indexes (multi-GB)
+bench-data/
 
 # Downloaded benchmark datasets
 rnsr/benchmarks/data/lextime/

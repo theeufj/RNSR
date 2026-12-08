@@ -68,13 +68,21 @@ def ingest_bulk(
             schema.create_corpus_db(conn)
         finalized = _is_finalized(conn)
 
-        done_shas: set[str] = set()
+        done_ids: set[str] = set()
         seen_ids: set[str] = set()
         if not fresh:
-            for sha, did in conn.execute("SELECT sha256, doc_id FROM documents"):
-                done_shas.add(sha)
+            has_stat_id = any(r[1] == "stat_id" for r in
+                              conn.execute("PRAGMA table_info(documents)"))
+            # stat_id is the resume key. Corpora written before it existed
+            # stored the stat identity in sha256, so fall back to that column
+            # rather than re-parsing every document.
+            column = "stat_id" if has_stat_id else "sha256"
+            for value, did in conn.execute(
+                    f"SELECT {column}, doc_id FROM documents"):
+                if value:
+                    done_ids.add(value)
                 seen_ids.add(did)
-            progress(f"resuming: {len(done_shas)} documents already ingested")
+            progress(f"resuming: {len(seen_ids)} documents already ingested")
 
         n_new = n_skipped = n_scanned_gap = n_failed = 0
         table_seq: dict[str, int] = {}
@@ -97,10 +105,11 @@ def ingest_bulk(
                 overlap=config.chunk_overlap)
             page_texts = {p.page: p.text for p in pages}
             conn.execute(
-                "INSERT INTO documents VALUES (?,?,?,?,?,?)",
+                "INSERT INTO documents (doc_id, source_path, sha256, n_pages, "
+                "parser, ingested_at, stat_id) VALUES (?,?,?,?,?,?,?)",
                 (parsed.doc_id, parsed.source_path, parsed.sha256,
                  parsed.n_pages, parsed.parser,
-                 datetime.now(UTC).isoformat()))
+                 datetime.now(UTC).isoformat(), _file_sha(src)))
             conn.executemany(
                 "INSERT INTO doc_text VALUES (?,?,?,?,?)",
                 [(parsed.doc_id, p.page, p.char_start, p.char_end, p.text)
@@ -133,7 +142,7 @@ def ingest_bulk(
         if not finalized:
             pending: list[Path] = []
             for src in sources:
-                if _file_sha(src) in done_shas:
+                if _file_sha(src) in done_ids:
                     n_skipped += 1
                 else:
                     pending.append(src)

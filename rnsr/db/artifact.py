@@ -9,6 +9,22 @@ from typing import Any
 
 from rnsr.db import schema
 
+BUSY_TIMEOUT_MS = 30_000
+
+
+def connect(path: str | Path, *, mode: str = "rw") -> sqlite3.Connection:
+    """Open a corpus artifact with a lock wait configured.
+
+    Every other entry point in the codebase used a bare ``sqlite3.connect``,
+    so any concurrent access failed instantly instead of waiting.
+    """
+    if mode == "ro":
+        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    else:
+        conn = sqlite3.connect(str(path))
+    conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
+    return conn
+
 
 class CorpusDB:
     """Open/create a corpus.db and provide manifest + text access.
@@ -27,6 +43,11 @@ class CorpusDB:
         uri = f"file:{self.path}?mode={'ro' if mode == 'ro' else 'rw'}"
         self.conn = sqlite3.connect(uri, uri=True)
         self.conn.row_factory = sqlite3.Row
+        # Wait rather than fail when another reader/writer holds the lock. A
+        # long-running index build and a query session on the same artifact is
+        # normal usage, and without this the loser raises "database is locked"
+        # immediately (observed while building a TOC over a 1M-chunk corpus).
+        self.conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
 
     @classmethod
     def create(cls, path: str | Path) -> CorpusDB:
@@ -60,17 +81,19 @@ class CorpusDB:
             row["key"]: json.loads(row["value"])
             for row in self.conn.execute("SELECT key, value FROM manifest")
         }
-        out["tables"] = [
-            {
-                **dict(row),
-                "schema": json.loads(row["schema_json"]),
-                "checks": json.loads(row["checks_json"]),
-            }
-            for row in self.conn.execute("SELECT * FROM manifest_tables ORDER BY table_name")
-        ]
-        for t in out["tables"]:
-            t.pop("schema_json", None)
-            t.pop("checks_json", None)
+        cur = self.conn.execute("SELECT * FROM manifest_tables ORDER BY table_name")
+        # stats_json (the zone map) postdates this schema, so corpora built
+        # earlier simply do not have the column.
+        has_stats = any(d[0] == "stats_json" for d in cur.description)
+        tables = []
+        for row in cur:
+            entry = dict(row)
+            raw_stats = entry.pop("stats_json", None) if has_stats else None
+            entry["schema"] = json.loads(entry.pop("schema_json"))
+            entry["checks"] = json.loads(entry.pop("checks_json"))
+            entry["stats"] = json.loads(raw_stats) if raw_stats else None
+            tables.append(entry)
+        out["tables"] = tables
         return out
 
     # --- documents / text ---------------------------------------------------

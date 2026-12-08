@@ -113,9 +113,16 @@ PageTranscriber = Callable[[Path, list[int]], dict[int, dict | None]]
 
 
 def make_page_transcriber(client: LLMClient, model: str, *,
-                          concurrency: int = 4) -> PageTranscriber:
+                          concurrency: int = 4,
+                          on_page_image=None) -> PageTranscriber:
     """VLM transcription of scanned pages (no OCR engine — spec §3.1 vision
-    rung applied to whole pages). One vision call per page, concurrent."""
+    rung applied to whole pages). One vision call per page, concurrent.
+
+    `on_page_image(page, png, model)` is called with each render before the
+    model sees it, so the pipeline can retain the image the transcription was
+    derived from. Without it the source of a transcription is unverifiable
+    after ingest.
+    """
 
     async def _run(pdf_path: Path, pages: list[int]) -> dict[int, dict | None]:
         sem = asyncio.Semaphore(concurrency)
@@ -124,6 +131,8 @@ def make_page_transcriber(client: LLMClient, model: str, *,
             async with sem:
                 try:
                     png = rasterize_page(pdf_path, page)
+                    if on_page_image is not None:
+                        on_page_image(page, png, model)
                     resp = await client.vision(_TRANSCRIBE_PROMPT, png, model=model)
                     return page, _parse_transcription(resp.text)
                 except Exception:

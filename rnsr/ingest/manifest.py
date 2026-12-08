@@ -20,9 +20,20 @@ def write_table_manifest(
     built: BuiltTable,
     validation: TableValidation,
     status: str,
+    *,
+    stats: dict | None = None,
 ) -> None:
+    """Insert one manifest_tables row.
+
+    Columns are named rather than positional: stats_json (the zone map) was
+    added after this schema shipped, and corpora built before it are opened
+    read-write by query-time consumers.
+    """
     conn.execute(
-        "INSERT INTO manifest_tables VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO manifest_tables "
+        "(table_name, doc_id, title, page_start, page_end, n_rows, n_cols, "
+        " schema_json, confidence, checks_json, status, extractor, stats_json) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (
             built.name,
             built.doc_id,
@@ -36,6 +47,7 @@ def write_table_manifest(
             json.dumps(validation.to_checks_json()),
             status,
             built.extractor,
+            None if stats is None else json.dumps(stats, default=str),
         ),
     )
 

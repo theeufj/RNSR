@@ -113,6 +113,26 @@ class RootRunner:
     settings: Settings = field(default_factory=Settings)
     embed_client: LLMClient | None = None   # enables search ladder rung 4
     embed_model: str = ""
+    vision_client: LLMClient | None = None  # enables reinspect() on page images
+    vision_model: str = ""
+
+    def _init_extra(self) -> dict:
+        """Settings the sandbox namespace needs.
+
+        These were previously left to the defaults baked into
+        ``rnsr/env/tools.py``, so configuring them had no effect on a real run.
+        """
+        s = self.settings
+        return {
+            "expansion_max_rounds": s.expansion_max_rounds,
+            "sub_call_char_budget": s.sub_call_char_budget,
+            "annotate_batch_size": s.annotate_batch_size,
+            "rung0_use_cells": s.rung0_use_cells,
+            "text_index": s.text_index,
+            "vector_index": s.vector_index,
+            "doc_cache_bytes": s.doc_cache_bytes,
+            "route_regions": s.route_regions,
+        }
 
     def _extract_code(self, text: str) -> str | None:
         blocks = _CODE_BLOCK.findall(text)
@@ -155,7 +175,20 @@ class RootRunner:
             trajectory.event("embed_batch", n=len(request["texts"]))
             return {"vectors": vectors}
 
-        return {"llm_batch": llm_batch, "log": log, "embed": embed}
+        async def vision(request: dict) -> dict:
+            """Re-read a retained page image (reinspect in the sandbox)."""
+            import base64
+
+            if self.vision_client is None:
+                raise RuntimeError("no vision client configured (reinspect unavailable)")
+            png = base64.b64decode(request["image_b64"])
+            response = await self.vision_client.vision(
+                request["prompt"], png, model=self.vision_model)
+            ledger.add_usage(response.usage, sub_call=True)
+            trajectory.event("reinspect", bytes=len(png))
+            return {"text": response.text}
+
+        return {"llm_batch": llm_batch, "log": log, "embed": embed, "vision": vision}
 
     async def run(self, question: str, env: EnvSpec, *,
                   run_dir: str | Path | None = None,
@@ -181,7 +214,8 @@ class RootRunner:
 
         try:
             await sandbox.start(mode=env.mode, context=env.context,
-                                corpus_db=env.corpus_db)
+                                corpus_db=env.corpus_db,
+                                init_extra=self._init_extra())
             while final is None:
                 cap = ledger.breached()
                 if cap:
@@ -226,7 +260,8 @@ class RootRunner:
                     # let the loop continue.
                     trajectory.event("sandbox_restarted", error=str(e)[:200])
                     await sandbox.start(mode=env.mode, context=env.context,
-                                        corpus_db=env.corpus_db)
+                                        corpus_db=env.corpus_db,
+                                        init_extra=self._init_extra())
                     turns.append((code, (
                         f"[harness] {e} The sandbox was restarted: db/doc/"
                         "manifest and tools are reloaded, but YOUR VARIABLES "

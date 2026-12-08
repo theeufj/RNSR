@@ -18,7 +18,8 @@ def conn():
 
 def _seed_document(conn, doc_id="doc1", text="Alpha beta. Gamma delta epsilon."):
     conn.execute(
-        "INSERT INTO documents VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO documents (doc_id, source_path, sha256, n_pages, parser, "
+        "ingested_at) VALUES (?, ?, ?, ?, ?, ?)",
         (doc_id, f"/tmp/{doc_id}.pdf", "0" * 64, 1, "test", "2026-07-02T00:00:00"),
     )
     conn.execute(
@@ -157,12 +158,17 @@ class TestArtifact:
         with CorpusDB.create(db_path) as corpus:
             _seed_document(corpus.conn)
             corpus.conn.execute(
-                "INSERT INTO manifest_tables VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO manifest_tables "
+                "(table_name, doc_id, title, page_start, page_end, n_rows, n_cols, "
+                " schema_json, confidence, checks_json, status, extractor, stats_json) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 ("t_doc1_001", "doc1", "Revenue by segment", 3, 3, 10, 2,
                  '[{"name": "revenue", "type": "REAL"}]', 0.93,
-                 '{"arithmetic": {"passed": true}}', "trusted", "docling"),
+                 '{"arithmetic": {"passed": true}}', "trusted", "docling",
+                 '{"revenue": {"min": 1.0, "max": 9.0}}'),
             )
             m = corpus.manifest_dict()
             assert m["tables"][0]["table_name"] == "t_doc1_001"
             assert m["tables"][0]["schema"][0]["name"] == "revenue"
             assert m["tables"][0]["checks"]["arithmetic"]["passed"] is True
+            assert m["tables"][0]["stats"]["revenue"]["max"] == 9.0

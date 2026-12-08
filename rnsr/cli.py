@@ -89,9 +89,16 @@ def _make_runner(settings):
         embed_client, embed_model = embed.client, embed.model
     except RuntimeError:
         pass  # rung 4 stays dormant without an embedding provider
+    vision_client, vision_model = None, ""
+    try:
+        vision = router.resolve("vision")
+        vision_client, vision_model = vision.client, vision.model
+    except RuntimeError:
+        pass  # reinspect() stays dormant without a vision provider
     return RootRunner(root_client=root.client, root_model=root.model,
                       sub_client=sub.client, sub_model=sub.model,
                       embed_client=embed_client, embed_model=embed_model,
+                      vision_client=vision_client, vision_model=vision_model,
                       settings=settings)
 
 
@@ -477,6 +484,96 @@ def ablate(
     console.print("[green]int8 ACCEPTS — polar path stays dormant[/green]"
                   if report["accepts"] else
                   "[red]int8 below bar — evaluate the polar quantizer[/red]")
+
+
+@app.command()
+def upgrade(
+    corpus: Path = typer.Argument(..., exists=True, help="corpus.db artifact"),
+    cells_only: bool = typer.Option(False, "--cells-only", help="skip zone maps"),
+    stats_only: bool = typer.Option(False, "--stats-only", help="skip the cells projection"),
+    text_index: str | None = typer.Option(None, "--text-index",
+                                          help="also build a text index: fts5 | tantivy"),
+    vector_index: str | None = typer.Option(None, "--vector-index",
+                                            help="also build a vector index: "
+                                                 "sqlite_vec | usearch (calls the "
+                                                 "embedding provider)"),
+    toc: bool = typer.Option(False, "--toc", help="also build the TOC routing layer"),
+) -> None:
+    """Backfill derived indexes onto an existing corpus (in place).
+
+    Builds the `cells` projection (indexed rung-0 lookup) and per-column zone
+    maps in manifest_tables.stats_json, and optionally the sidecar text/vector
+    indexes and the TOC. Everything built here is a derived view over the
+    frozen source tables: nothing is rewritten, the corpus stays readable by
+    the pre-upgrade code path, and re-running is safe.
+    """
+    import json
+
+    from rnsr.db import cells as cells_mod
+    from rnsr.db.artifact import connect
+
+    conn = connect(corpus)
+    out: dict = {}
+    try:
+        if not stats_only:
+            out["cells"] = cells_mod.build(conn, log=console.print)
+        if not cells_only:
+            out["stats"] = cells_mod.build_stats(conn, log=console.print)
+        if text_index:
+            from rnsr.db import providers
+
+            out["text_index"] = providers.get_text_index(text_index).build(
+                conn, log=console.print)
+        if vector_index:
+            import asyncio
+
+            from rnsr.config import Settings
+            from rnsr.db import providers
+            from rnsr.llm.router import Router
+
+            embed = Router(Settings.from_env()).resolve("embed")
+
+            def embed_fn(texts):
+                return asyncio.run(embed.client.embed(texts, model=embed.model))
+
+            out["vector_index"] = providers.get_vector_index(vector_index).ensure(
+                conn, embed_fn, f"{embed.provider}:{embed.model}")
+        if toc:
+            from rnsr.env.toc import Toc
+
+            out["toc"] = Toc(conn).build(log=console.print)
+        conn.commit()
+    finally:
+        conn.close()
+    console.print_json(json.dumps(out, default=str))
+
+
+@app.command()
+def pack(
+    corpus: Path = typer.Argument(..., exists=True, help="corpus.db artifact"),
+    out: Path | None = typer.Option(None, "--out", "-o"),
+) -> None:
+    """Bundle a corpus and its sidecar indexes into one portable file.
+
+    Sidecar indexes (tantivy, usearch) live beside the artifact because
+    neither library stores its index in SQLite; this restores the single-file
+    property for transport.
+    """
+    from rnsr.db import providers
+
+    path = providers.pack(corpus, out)
+    console.print(f"packed {path} ({path.stat().st_size / 1e6:.1f} MB)")
+
+
+@app.command()
+def unpack(
+    bundle: Path = typer.Argument(..., exists=True, help=".rnsrpack bundle"),
+    dest: Path | None = typer.Option(None, "--dest", "-d"),
+) -> None:
+    """Restore a corpus and its sidecar indexes from a bundle."""
+    from rnsr.db import providers
+
+    console.print(f"unpacked {providers.unpack(bundle, dest)}")
 
 
 if __name__ == "__main__":

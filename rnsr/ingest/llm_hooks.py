@@ -1,15 +1,18 @@
 """Adapters wiring an LLMClient into the ingest pipeline's hooks (§3.1, §3.3).
 
-Ingestion is synchronous; these adapters bridge to the async client with
-asyncio.run, so they must not be called from inside a running event loop —
-run LLM-assisted ingestion from sync code (the CLI does).
+Ingestion is synchronous; these adapters share one persistent async loop so
+provider connection pools survive across documents and across hook types.
+Call from synchronous code, outside a running event loop (as the CLI does).
 """
 
 from __future__ import annotations
 
 import asyncio
+import atexit
+import contextvars
 import json
 import re
+import threading
 from collections.abc import Callable
 from pathlib import Path
 
@@ -21,6 +24,26 @@ from rnsr.llm.batch import map_prompts
 
 _YES = re.compile(r"^\s*yes\b", re.IGNORECASE)
 _NO = re.compile(r"^\s*no\b", re.IGNORECASE)
+
+# Async provider transports are bound to the loop that first uses them.
+# All synchronous ingest hooks share this runner, even when an ingestion
+# moves between worker threads. The lock serializes whole hook invocations;
+# concurrency within a page/prose batch still runs normally on the loop.
+_SYNC_RUNNER = asyncio.Runner()
+_SYNC_LOCK = threading.RLock()
+
+
+def _run_sync(coroutine):
+    with _SYNC_LOCK:
+        return _SYNC_RUNNER.run(coroutine, context=contextvars.copy_context())
+
+
+def _close_sync_runner() -> None:
+    with _SYNC_LOCK:
+        _SYNC_RUNNER.close()
+
+
+atexit.register(_close_sync_runner)
 
 _VISION_PROMPT = """\
 This image is a page from a document containing at least one table.
@@ -34,7 +57,7 @@ def make_prose_checker(client: LLMClient, model: str, *, concurrency: int = 16) 
     """ProseChecker: batch of yes/no prompts -> True/False/None per prompt."""
 
     def check(prompts: list[str]) -> list[bool | None]:
-        responses = asyncio.run(
+        responses = _run_sync(
             map_prompts(client, prompts, model=model, max_tokens=16,
                         concurrency=concurrency)
         )
@@ -54,8 +77,24 @@ def make_prose_checker(client: LLMClient, model: str, *, concurrency: int = 16) 
 
 
 def rasterize_page(pdf_path: Path, page: int, *, scale: float = 2.0) -> bytes:
-    """Render one page (1-based) to PNG bytes via pypdfium2."""
+    """Render a PDF page or supported standalone image to PNG bytes."""
     import io
+
+    from rnsr.ingest.dispatch import IMAGE_EXTENSIONS
+
+    if page < 1:
+        raise ValueError("page numbers are 1-based")
+    if Path(pdf_path).suffix.lower() in IMAGE_EXTENSIONS:
+        from PIL import Image, ImageOps
+
+        with Image.open(pdf_path) as source:
+            source.seek(page - 1)
+            image = ImageOps.exif_transpose(source).convert("RGBA")
+            background = Image.new("RGB", image.size, "white")
+            background.paste(image, mask=image.getchannel("A"))
+            buf = io.BytesIO()
+            background.save(buf, format="PNG")
+            return buf.getvalue()
 
     import pypdfium2 as pdfium
 
@@ -132,7 +171,7 @@ def make_page_transcriber(client: LLMClient, model: str, *,
         return dict(await asyncio.gather(*(one(p) for p in pages)))
 
     def transcribe(pdf_path: Path, pages: list[int]) -> dict[int, dict | None]:
-        return asyncio.run(_run(pdf_path, pages))
+        return _run_sync(_run(pdf_path, pages))
 
     transcribe.model = model  # type: ignore[attr-defined]
     return transcribe
@@ -143,7 +182,7 @@ def make_vision_extractor(client: LLMClient, model: str) -> VisionExtractor:
 
     def extract(pdf_path: Path, page: int) -> RawTable | None:
         png = rasterize_page(pdf_path, page)
-        resp = asyncio.run(client.vision(_VISION_PROMPT, png, model=model))
+        resp = _run_sync(client.vision(_VISION_PROMPT, png, model=model))
         grid = _parse_grid(resp.text)
         if grid is None or not grid["rows"]:
             return None

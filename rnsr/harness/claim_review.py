@@ -17,7 +17,7 @@ import time
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from rnsr.answer_semantics import NOT_FOUND, normalize_label
+from rnsr.answer_semantics import NOT_FOUND, is_negative, normalize_label
 from rnsr.errors import BudgetExhausted, PermanentProviderError
 from rnsr.harness.budget import BudgetLedger
 from rnsr.harness.claim_requirements import extract_requirements
@@ -42,7 +42,7 @@ MIN_REMAINING_S = 1.0
 # a tighter cap truncates the JSON, the parse fails, and the unresolved review
 # sends the draft back to the root for another round. Output is billed as used.
 MAX_OUTPUT_TOKENS = 8192
-PROMPT_VERSION = "claim-support-v5"
+PROMPT_VERSION = "claim-support-v6"
 _CALCULATION_CHECKS = {"source_bound_calculation", "source_bound_calculations"}
 
 SYSTEM = """You are an evidence-support reviewer, not an answer writer.
@@ -73,11 +73,21 @@ Require the source-backed name and correct role linkage; never invent a name or
 infer identity from an honorific or a different person mentioned nearby.
 Review affirmative AND negative/absence claims. A lack of supporting excerpts
 does not prove absence throughout a corpus. Quotes from a few passages are not
-an exhaustive search. Parent search audits describe only their stated coverage;
-they cannot establish exhaustive absence merely because their probes found no
-hits. A task-scoped NOT_FOUND can be supported by complete coverage of that
-task's relevant source scope; an explicit negative provision can also support a
-negative answer. Consider supplied definitions, exclusions and surrounding
+an exhaustive search, and a single unrelated excerpt (such as a table of
+contents or financial calendar) NEVER proves a fact is absent from the corpus.
+When a parent negative_search_audit item reports status "probed_no_hits",
+full-corpus search found no hits for the question's distinctive terms: do not
+reject a negative/absence answer merely because excerpts do not quote the
+entire document; reject it only if cited excerpts actually contradict the
+absence. A task-scoped NOT_FOUND can be supported by complete coverage of
+that task's relevant source scope or an explicit negative provision.
+Parent page_vision evidence items contain parent-rendered page-image
+observations anchored by doc_id, page, and png_sha256: treat them as valid
+evidence for charts, figures, diagrams, logos, colors, page layout, and visual
+tables. When a filing covers a 12-month fiscal period ending in the requested
+calendar year under a shifted fiscal label (e.g. fiscal 2022 ended Jan 2023
+when asked for FY2023), accept an answer that reports that period's value AND
+explicitly states the filing's exact label/end date. Consider supplied definitions, exclusions and surrounding
 headings; do not invent definitions when none are supplied. Do not certify an
 aggregate unless supplied evidence establishes its inputs and operation. A parent
 record of kind "aggregate" is such evidence: it binds one operation to an exact set
@@ -246,6 +256,23 @@ def _evidence(report: object, field_id: str) -> tuple[list[dict], bool]:
                 evidence.append({**base, "evidence_id": f"{field_id}q{qi}m{mi}" +
                                  (f"s{si}" if len(segments) > 1 else ""), "quote": segment,
                                  "quote_segment_index": si, "quote_segment_count": len(segments)})
+    views = report.get("views") or []
+    if isinstance(views, list):
+        for vi, view in enumerate(views[:6]):
+            if not isinstance(view, dict):
+                continue
+            obs = str(view.get("observation") or "")
+            truncated |= len(obs) > MAX_CONTEXT_CHARS
+            evidence.append({
+                "evidence_id": f"{field_id}v{vi}",
+                "kind": "page_vision",
+                "doc_id": str(view.get("doc_id") or "")[:200],
+                "page": view.get("page"),
+                "png_sha256": str(view.get("png_sha256") or "")[:64],
+                "model": str(view.get("model") or "")[:120],
+                "prompt": str(view.get("prompt") or "")[:500],
+                "observation": obs[:MAX_CONTEXT_CHARS],
+            })
     return evidence, truncated
 
 
@@ -587,7 +614,7 @@ def _resolves_objection(resolution: object, objection: dict, evidence: list[dict
             return False
         source = by_id[ref]
         snippets = [source.get("quote", ""), source.get("source_context", ""),
-                    source.get("table_header", "")]
+                    source.get("table_header", ""), source.get("observation", "")]
         if "records" in source:
             snippets.append(_json(source["records"]))
         if "classification" in source:
@@ -606,6 +633,7 @@ async def review_final(
     prior_objections: dict[str, dict] | None = None,
     certificate_policy: str = "scope_only",
     domain_rubrics: list[str] | tuple[str, ...] | None = None,
+    negative_audit: str = "none",
 ) -> dict:
     """Return a trajectory event payload; make at most one provider call.
 
@@ -685,9 +713,22 @@ async def review_final(
         record.update(evidence_count=len(evidence), evidence_truncated=truncated,
                       evidence_sha256=_digest(evidence))
         if not evidence:
+            if is_negative(answer_text) and negative_audit == "probed":
+                record.update(status="reviewed", verdict="supported",
+                              reason_code="absence_probe_verified", evidence_ids=[])
+                continue
             record.update(status="reviewed", verdict="insufficient",
                           reason_code="no_verified_evidence")
             continue
+        if is_negative(answer_text) and negative_audit == "probed":
+            evidence.append({
+                "evidence_id": f"{fid}a0",
+                "kind": "negative_search_audit",
+                "status": "probed_no_hits",
+                "note": ("Parent FTS5 probes over the full corpus returned no matching "
+                         "passages for the question's distinctive terms."),
+            })
+            record["evidence_count"] = len(evidence)
         candidate: dict[str, Any] = {
             "field_id": fid, "question": question, "answer": answer_text,
             "evidence": evidence, "evidence_truncated": truncated,
@@ -795,7 +836,8 @@ class ReviewGate:
                     adjudicator_model: str, ledger: BudgetLedger,
                     category_definitions: str | None = None, seed: int | None = None,
                     certificate_policy: str = "scope_only",
-                    domain_rubrics: list[str] | tuple[str, ...] | None = None) -> dict:
+                    domain_rubrics: list[str] | tuple[str, ...] | None = None,
+                    negative_audit: str = "none") -> dict:
         by_qid = {_digest(qid): (qid, text) for qid, text in questions}
         keys = {_digest(qid): candidate_key(final, (qid, text), batch=batch,
                                            category_definitions=category_definitions)
@@ -831,7 +873,8 @@ class ReviewGate:
                 ledger=ledger, category_definitions=category_definitions,
                 seed=seed, phase=phase, prior_objections=objections,
                 certificate_policy=certificate_policy,
-                domain_rubrics=domain_rubrics)
+                domain_rubrics=domain_rubrics,
+                negative_audit=negative_audit)
             events.append(result)
             retry = []
             for record in result.get("fields", []):

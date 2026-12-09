@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 
-VERSION = "task-requirements-v3"
+VERSION = "task-requirements-v4"
 
 _PRICE = {
     "requirement_id": "actual_price_constraint",
@@ -28,8 +28,9 @@ _EXCLUSIVE = {
     "requirement": (
         "For a claimed exclusive dealing commitment, identify the exclusive counterparty/relationship "
         "and the actual duty to obtain requirements from that party or refrain from dealing with "
-        "third parties in the requested scope. Approval of a pool of suppliers is a qualification "
-        "rule, not sole-source procurement from the counterparty. A non-compete or non-solicitation "
+        "third parties in the requested scope. Approval of a pool of suppliers (including a "
+        "franchisor's approved-supplier list) is a qualification rule, NOT sole-source procurement "
+        "or exclusive dealing with the counterparty. A non-compete or non-solicitation "
         "restriction limited to competitors/customer diversion does not alone establish exclusivity "
         "with the counterparty. Do not expand a competitor restriction to all other parties; inspect "
         "the operative obligation, covered transactions and beneficiaries against the question."
@@ -106,6 +107,84 @@ def requires_classification_proof(question: str, category_definitions: str | Non
                                            r"(?!\w)", text) for label in labels if label.strip()))
 
 
+_UNCAPPED_LIABILITY = {
+    "requirement_id": "uncapped_liability_obligation",
+    "requirement": (
+        "For a claimed uncapped-liability clause, require explicit language removing or carving "
+        "out a liability cap for breach or indemnification (e.g. 'unlimited liability' or 'not "
+        "subject to the limitation of liability'). Routine mutual indemnification or the mere "
+        "absence of a dollar cap clause in the contract does NOT constitute an uncapped-liability "
+        "clause; reject answers that flag standard indemnity or missing caps."
+    ),
+    "support_example": "Liability for breach of confidentiality or IP infringement shall be uncapped and excluded from Section 12's cap.",
+    "insufficient_example": "Party A shall indemnify Party B against third-party claims (with no mention of removing a cap).",
+}
+_TERM_CONVENIENCE = {
+    "requirement_id": "termination_for_convenience_right",
+    "requirement": (
+        "For a claimed termination-for-convenience right, require an affirmative right to "
+        "terminate without cause, at will, or for any reason upon notice. Termination triggered "
+        "by default, material breach, insolvency, failure to meet targets, or expiration/non-renewal "
+        "is NOT termination for convenience."
+    ),
+    "support_example": "Either party may terminate this Agreement at any time without cause upon 30 days' written notice.",
+    "insufficient_example": "We may terminate this Agreement upon written notice if you commit a material breach.",
+}
+_THIRD_PARTY_BEN = {
+    "requirement_id": "affirmative_third_party_beneficiary",
+    "requirement": (
+        "For a claimed third-party beneficiary clause, require affirmative language granting "
+        "enforceable contract rights to a non-party third party. Standard boilerplate stating the "
+        "agreement is 'for the sole benefit of the parties and creates no third-party beneficiaries' "
+        "explicitly DENIES third-party beneficiary rights; routine indemnification of officers or "
+        "affiliates alone is not a general third-party beneficiary grant."
+    ),
+    "support_example": "Affiliates of Licensee are expressly designated third-party beneficiaries entitled to enforce Section 4.",
+    "insufficient_example": "This Agreement is for the sole benefit of the parties hereto and confers no rights on any third party.",
+}
+_IP_ASSIGNMENT = {
+    "requirement_id": "ip_ownership_assignment_grant",
+    "requirement": (
+        "For a claimed IP ownership assignment, require affirmative language transferring/assigning "
+        "ownership of newly created or developed intellectual property to the counterparty. "
+        "A representation about pre-existing IP ownership, retention of background IP, or a license "
+        "grant is NOT an IP ownership assignment."
+    ),
+    "support_example": "Contractor hereby assigns to Client all right, title, and interest in Deliverables created hereunder.",
+    "insufficient_example": "Licensor represents that it owns the Licensed IP and grants Licensee a non-exclusive license.",
+}
+_VOLUME_RESTRICTION = {
+    "requirement_id": "binding_volume_restriction",
+    "requirement": (
+        "For a claimed volume restriction, require a binding quantitative quota, floor, or cap on "
+        "units purchased, produced, or sold (e.g., minimum units per quarter or maximum order volume). "
+        "A minimum dollar royalty fee, minimum revenue spend, or threshold that merely changes pricing "
+        "tiers is NOT a volume restriction."
+    ),
+    "support_example": "Distributor shall purchase at least 10,000 units per calendar year.",
+    "insufficient_example": "Franchisee shall pay a minimum monthly royalty fee of $1,500.",
+}
+_POST_TERM_SERVICES = {
+    "requirement_id": "post_termination_services_obligation",
+    "requirement": (
+        "For a claimed post-termination services clause, require an affirmative duty to provide "
+        "ongoing transition, migration, or support services after termination. Standard survival "
+        "of confidentiality, accrued payment duties, return of materials, or post-termination "
+        "non-competes are NOT post-termination services."
+    ),
+    "support_example": "Upon termination, Vendor shall provide transition assistance for up to 90 days at standard rates.",
+    "insufficient_example": "Termination shall not release either party from accrued payment or confidentiality obligations.",
+}
+_CLAUSE_EXISTENCE = {
+    "requirement_id": "operative_clause_existence",
+    "requirement": (
+        "Falsify over-claiming: verify the cited excerpt actually creates the operative legal "
+        "obligation asked for in the question — not tangential boilerplate, a disclaimer denying "
+        "that right, or an adjacent clause. If the contract contains no such operative clause, "
+        "an affirmative answer quoting unrelated language is contradicted/insufficient."
+    ),
+}
+
 # Domain-specific review rubrics, selectable via Playbook.review_rubrics.
 # Kept out of core generic policy so non-contract/non-financial workloads do
 # not inherit benchmark-specific clause definitions unless opted in.
@@ -114,6 +193,13 @@ DOMAIN_RUBRICS: dict[str, tuple[tuple[str, dict], ...]] = {
         ("price", _PRICE),
         ("exclusive", _EXCLUSIVE),
         ("unlimited", _UNLIMITED),
+        ("uncapped_liability", _UNCAPPED_LIABILITY),
+        ("termination_for_convenience", _TERM_CONVENIENCE),
+        ("third_party_beneficiary", _THIRD_PARTY_BEN),
+        ("ip_ownership_assignment", _IP_ASSIGNMENT),
+        ("volume_restriction", _VOLUME_RESTRICTION),
+        ("post_termination_services", _POST_TERM_SERVICES),
+        ("clause_existence", _CLAUSE_EXISTENCE),
     ),
     "financial": (
         ("direction", _DIRECTION),
@@ -148,6 +234,20 @@ def extract_requirements(
         if (re.search(r"\bunlimited\b|\ball[- /]you[- ]can[- ]eat\b|\benterprise\b", text)
                 and re.search(r"\bli[cs]en[cs]e\b|\blicen[cs]ing\b", text)):
             checks.append(dict(_UNLIMITED))
+        if re.search(r"\buncapped liability\b|\bunlimited liability\b", text):
+            checks.append(dict(_UNCAPPED_LIABILITY))
+        if re.search(r"\btermination for convenience\b|\bterminate without cause\b|\bterminate at will\b", text):
+            checks.append(dict(_TERM_CONVENIENCE))
+        if re.search(r"\bthird[- ]party beneficiar(?:y|ies)\b", text):
+            checks.append(dict(_THIRD_PARTY_BEN))
+        if re.search(r"\bip ownership assignment\b|\bassign(?:s|ment)? of (?:intellectual property|ip)\b", text):
+            checks.append(dict(_IP_ASSIGNMENT))
+        if re.search(r"\bvolume restrictions?\b|\bminimum (?:volume|quantity)\b", text):
+            checks.append(dict(_VOLUME_RESTRICTION))
+        if re.search(r"\bpost[- ]termination services?\b|\btransition assistance\b", text):
+            checks.append(dict(_POST_TERM_SERVICES))
+        if re.search(r"highlight the parts \(if any\) of this contract|if the contract contains no such clause", text):
+            checks.append(dict(_CLAUSE_EXISTENCE))
     if "financial" in active and direction and not amount:
         checks.append(dict(_DIRECTION))
     years = list(dict.fromkeys(re.findall(r"\b(?:19|20)\d{2}\b|(?<=fy)(?:19|20)\d{2}\b", text)))
@@ -160,8 +260,11 @@ def extract_requirements(
                 "Establish the requested period from the evidence's actual table_header, column labels, "
                 "or headings. A publication date is not automatically the fiscal period. A quarter "
                 "cannot stand in for a full fiscal year, and a prior-year column or a heading for one "
-                "period cannot be attached to a value or narrative from another. If fiscal/calendar "
-                "labels differ, require an explicit source-supported mapping; do not invent one."
+                "period cannot be attached to a value or narrative from another. When a filing covers a "
+                "12-month fiscal period ending in the requested calendar year under a shifted fiscal "
+                "label (e.g., year ended Jan 2023 labeled 'fiscal 2022', or 'FY 2001-02' ended Mar 2002), "
+                "accept an answer that reports that period's value AND explicitly discloses the filing's "
+                "exact period label and end date rather than forcing abstention."
             ),
         })
     if re.search(

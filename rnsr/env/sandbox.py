@@ -98,6 +98,7 @@ class SandboxedRepl:
     _corpus: CorpusDB | None = None
     _verifier: Verifier | None = None
     _calculations: CalculationRegistry | None = None
+    _page_views: dict[str, dict] = field(default_factory=dict)
     _init_options: dict = field(default_factory=dict)
     _source_generation: tuple = ()
     _source_identity: tuple = ()
@@ -112,6 +113,7 @@ class SandboxedRepl:
             self._proc = None
         try:
             self._init_options = dict(init_extra or {})
+            self._page_views = {}
             if mode != "docdb" and self._init_options.get("metric_contract") is not None:
                 raise ValueError("metric contracts require a docdb session")
             if mode == "docdb":
@@ -201,7 +203,7 @@ class SandboxedRepl:
                     if reply.get("kind") == "rpc":
                         rpc_count += 1
                         if (pause_provider_rpc_timeout
-                                and reply.get("op") in {"llm_batch", "annotate", "classify", "semantic_search"}):
+                                and reply.get("op") in {"llm_batch", "annotate", "classify", "semantic_search", "page_vision"}):
                             remaining_local_s = deadline - time.monotonic()
                             if remaining_local_s <= 0:
                                 raise TimeoutError
@@ -246,6 +248,8 @@ class SandboxedRepl:
                 body = await self._calculation(request, deadline=deadline)
             elif op == "semantic_search":
                 body = await self._semantic_search(request)
+            elif op == "page_vision":
+                body = await self._page_vision(request)
             else:
                 handler = self.rpc_handlers.get(op)
                 if handler is None:
@@ -261,6 +265,95 @@ class SandboxedRepl:
             if deadline is not None and time.monotonic() >= deadline:
                 raise TimeoutError("RPC exceeded cell wall-clock deadline") from e
             self._send({"error": f"{type(e).__name__}: {e}"})
+
+    async def _page_vision(self, request: dict) -> dict:
+        """Parent-rendered page-image inspection for charts, figures, diagrams,
+        logos, and visual layouts. Keeps filesystem/network isolated from child."""
+        if self._corpus is None:
+            raise ValueError("view_page requires a docdb session")
+        vision_handler = self.rpc_handlers.get("vision")
+        if vision_handler is None:
+            raise RuntimeError("no vision handler configured for view_page")
+        doc_id = request.get("doc_id")
+        page = request.get("page")
+        prompt = request.get("prompt")
+        dpi = request.get("dpi", 150)
+        if not isinstance(doc_id, str) or not doc_id:
+            raise ValueError("view_page requires a doc_id string")
+        if isinstance(page, bool) or not isinstance(page, int) or page < 1:
+            raise ValueError("view_page requires a positive 1-indexed page integer")
+        if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 2000:
+            raise ValueError("view_page requires a non-empty prompt (<= 2000 chars)")
+        if isinstance(dpi, bool) or not isinstance(dpi, int) or not 72 <= dpi <= 250:
+            raise ValueError("view_page dpi must be an integer between 72 and 250")
+        if len(self._page_views) >= 24:
+            raise ValueError("view_page session limit (24 page renders) reached")
+
+        row = self._corpus.conn.execute(
+            "SELECT source_path, n_pages FROM documents WHERE doc_id = ?", (doc_id,)
+        ).fetchone()
+        if row is None:
+            raise KeyError(f"unknown doc_id: {doc_id!r}")
+        source_path_str, n_pages = row[0], int(row[1] or 0)
+        if n_pages and page > n_pages:
+            raise ValueError(f"page {page} exceeds document page count ({n_pages})")
+
+        import base64
+        import hashlib
+        import io
+        from pathlib import Path
+
+        src = Path(source_path_str)
+        if not src.exists():
+            raise FileNotFoundError(f"source file for {doc_id!r} is unavailable on disk")
+
+        def render_png() -> bytes:
+            ext = src.suffix.lower()
+            if ext in (".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff", ".bmp"):
+                from PIL import Image
+
+                img = Image.open(src).convert("RGB")
+                buf = io.BytesIO()
+                img.save(buf, format="PNG")
+                return buf.getvalue()
+            import pypdfium2 as pdfium
+
+            pdf = pdfium.PdfDocument(str(src))
+            try:
+                if page > len(pdf):
+                    raise ValueError(f"page {page} exceeds PDF page count ({len(pdf)})")
+                bitmap = pdf[page - 1].render(scale=dpi / 72.0)
+                pil = bitmap.to_pil()
+                buf = io.BytesIO()
+                pil.save(buf, format="PNG")
+                return buf.getvalue()
+            finally:
+                pdf.close()
+
+        png_bytes = await asyncio.to_thread(render_png)
+        png_sha256 = hashlib.sha256(png_bytes).hexdigest()
+        b64 = base64.b64encode(png_bytes).decode("ascii")
+        resp = await vision_handler({
+            "op": "vision",
+            "doc_id": doc_id,
+            "page": page,
+            "png_sha256": png_sha256,
+            "prompt": prompt.strip(),
+            "image_png_b64": b64,
+        })
+        view_id = f"view_{len(self._page_views) + 1}"
+        record = {
+            "id": view_id,
+            "doc_id": doc_id,
+            "page": page,
+            "dpi": dpi,
+            "png_sha256": png_sha256,
+            "prompt": prompt.strip(),
+            "observation": str(resp.get("observation") or ""),
+            "model": str(resp.get("model") or ""),
+        }
+        self._page_views[view_id] = record
+        return {"result": dict(record)}
 
     async def _semantic_search(self, request: dict) -> dict:
         """Parent-owned rung-4 vector search backed by a persistent ``<corpus>.vec.db`` sidecar."""
@@ -477,6 +570,28 @@ class SandboxedRepl:
                         if value != actual:
                             raise ValueError('answer differs from parent-rendered calculation values')
                         final['verification'] = proof
+                    elif isinstance(report, dict) and report.get('check') == 'page_vision':
+                        self._calculations.validate_legacy_final(value)
+                        view_ids = report.get('view_ids')
+                        if not isinstance(view_ids, list) or not 1 <= len(view_ids) <= 6:
+                            raise ValueError('FINAL(views=...) requires 1-6 parent view_page ids')
+                        verified_views = []
+                        for vid in view_ids:
+                            if not isinstance(vid, str) or vid not in self._page_views:
+                                raise ValueError(f'unknown page vision id: {vid!r}')
+                            verified_views.append(dict(self._page_views[vid]))
+                        raw_quotes = report.get('quotes') or []
+                        quote_results: list[dict] = []
+                        if raw_quotes:
+                            qrep = validate_final(value, raw_quotes, self._verifier)
+                            quote_results = qrep.get('quotes') or []
+                        final['verification'] = {
+                            'passed': True,
+                            'check': 'lexical_and_vision' if quote_results else 'page_vision',
+                            'answer': str(value),
+                            'quotes': quote_results,
+                            'views': verified_views,
+                        }
                     elif isinstance(report, dict) and report.get('check') == 'classification_aggregate':
                         from rnsr.env.classification import classification_final
 

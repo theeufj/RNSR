@@ -427,15 +427,60 @@ def _build_corrupted_table(root: Path, rng: random.Random) -> list[EvalItem]:
     return items
 
 
-def generate_poisoned_matter(out_dir: Path, *, seed: int = 11) -> list[EvalItem]:
-    """Generate the 40-question seeded-error / poisoned-corpus benchmark."""
+def _write_filler_notes(d: Path, rng: random.Random, *, n_docs: int = 12,
+                        paragraphs_per_doc: int = 28) -> list[Path]:
+    """Realistic routine correspondence/file notes padding a binder beyond a
+    single context-window dump (~180k-250k chars) without introducing contradictions."""
+    topics = [
+        "facilities maintenance schedule", "quarterly IT security audit",
+        "regional travel reimbursement policy", "office lease parking allocation",
+        "vendor onboarding checklist", "annual insurance certificate renewal",
+        "records archival retention log", "staff training attendance summary",
+    ]
+    out: list[Path] = []
+    for idx in range(1, n_docs + 1):
+        blocks = [f"ROUTINE FILE NOTE #{idx:02d} — ADMINISTRATIVE CORRESPONDENCE"]
+        for p in range(paragraphs_per_doc):
+            topic = topics[(idx + p) % len(topics)]
+            est = rng.randint(12, 95) * 100
+            blocks.append(
+                f"Memo item {idx}.{p + 1}: The operations team reviewed {topic} during the monthly "
+                f"working group meeting. Indicative administrative budget discussion referenced "
+                f"${est:,} for general overhead tracking only; no contractual amendments, project "
+                f"invoices, or binding commercial schedules were issued under this file note. "
+                f"Follow-up action items were deferred to the next quarterly administrative cycle "
+                f"pending routine sign-off by facilities management and internal records control."
+            )
+        out.append(_pdf(d / f"90_File_Note_{idx:02d}.pdf", f"ADMINISTRATIVE FILE NOTE {idx:02d}", blocks))
+    return out
+
+
+def generate_poisoned_matter(out_dir: Path, *, seed: int = 11, hard: bool = False) -> list[EvalItem]:
+    """Generate the 40-question seeded-error / poisoned-corpus benchmark.
+
+    When ``hard=True``, pads each scenario binder with ~180k-220k characters of
+    routine administrative file notes so a flat-text REPL cannot inspect the
+    entire corpus in one print call.
+    """
     rng = random.Random(seed)
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     items: list[EvalItem] = []
-    items.extend(_build_clean_control(out_dir, rng))
-    items.extend(_build_narrative_decoy(out_dir, rng))
-    items.extend(_build_missing_evidence(out_dir, rng))
-    items.extend(_build_conflicting_records(out_dir, rng))
-    items.extend(_build_corrupted_table(out_dir, rng))
+    builders = (
+        ("clean_control", _build_clean_control),
+        ("narrative_decoy", _build_narrative_decoy),
+        ("missing_evidence", _build_missing_evidence),
+        ("conflicting_records", _build_conflicting_records),
+        ("corrupted_table", _build_corrupted_table),
+    )
+    for subdir, fn in builders:
+        scenario_items = fn(out_dir, rng)
+        if hard:
+            fillers = _write_filler_notes(out_dir / subdir, rng, n_docs=10, paragraphs_per_doc=24)
+            merged = sorted({*scenario_items[0].sources, *fillers})
+            scenario_items = [
+                EvalItem(i.qid, i.question, i.gold, i.task_class, sources=merged, meta=i.meta)
+                for i in scenario_items
+            ]
+        items.extend(scenario_items)
     return items

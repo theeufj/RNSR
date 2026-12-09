@@ -320,10 +320,12 @@ def eval_cmd(
             )
         else:
             items = load_mmlongbench(limit=limit, dataset_id=dataset_id or "yubo2333/MMLongBench-Doc")
-    elif benchmark == "poisoned-matter":
+    elif benchmark in ("poisoned-matter", "poisoned-matter-hard"):
         from rnsr.eval.datasets.poisoned_matter import generate_poisoned_matter
 
-        items = generate_poisoned_matter(run_dir / "poisoned_pdfs", seed=seed)
+        hard = benchmark == "poisoned-matter-hard"
+        items = generate_poisoned_matter(run_dir / ("poisoned_hard_pdfs" if hard else "poisoned_pdfs"),
+                                         seed=seed, hard=hard)
         if limit:
             items = items[:limit]
     elif benchmark == "contractnli":

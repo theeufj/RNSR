@@ -28,6 +28,13 @@ _COMPLEX_CUES = re.compile(
     re.IGNORECASE,
 )
 
+_VISUAL_CUES = re.compile(
+    r"\b(?:chart|pie chart|bar chart|figure|figures|diagram|logo|image|images|"
+    r"photo|photograph|cover (?:image|page|photo)|color|colour|colors|colours|"
+    r"red words|rectangle|legend|visual|screenshot|graph|plot|map|slide \d+)\b",
+    re.IGNORECASE,
+)
+
 
 def select_mode(
     questions: Sequence[str],
@@ -58,6 +65,9 @@ def select_mode(
     chunk_stats = m.get("chunk_stats") or {}
     total_chars = int(chunk_stats.get("total_chars") or 0)
     if total_chars > _LEAN_MAX_CHARS:
+        return "docdb"
+
+    if any(_VISUAL_CUES.search(q or "") for q in questions):
         return "docdb"
 
     n_tables = len(m.get("tables") or [])

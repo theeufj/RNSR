@@ -253,3 +253,46 @@ def test_lexical_quote_limit_allows_six_segment_quotes_and_rejects_seven():
         verifier.close()
 
 
+def test_expanded_contract_rubrics_and_clause_falsification():
+    def ids(q: str) -> set[str]:
+        return {c["requirement_id"] for c in extract_requirements(q)["checks"]}
+
+    assert "uncapped_liability_obligation" in ids("Does this contract include Uncapped Liability?")
+    assert "termination_for_convenience_right" in ids("Highlight parts related to Termination For Convenience.")
+    assert "affirmative_third_party_beneficiary" in ids("Is there a Third Party Beneficiary clause?")
+    assert "ip_ownership_assignment_grant" in ids("Does the contract contain an IP Ownership Assignment?")
+    assert "binding_volume_restriction" in ids("Are there any Volume Restrictions?")
+    assert "post_termination_services_obligation" in ids("Does it require Post-Termination Services?")
+    assert "operative_clause_existence" in ids(
+        "Highlight the parts (if any) of this contract related to Audit Rights. "
+        "If the contract contains no such clause, answer exactly: No such clause."
+    )
+
+
+async def test_probed_absence_verifies_without_inverting_low_tier():
+    from rnsr.answer_semantics import AnswerKind, classify_answer
+    from rnsr.harness.evidence import assign_tier, from_final
+
+    assert classify_answer("No such clause.") == AnswerKind.ABSENT
+    assert classify_answer("Not answerable.") == AnswerKind.ABSENT
+
+    unquoted = {"value": "No such clause.", "verification": {"passed": False, "quotes": [], "zero_quotes": True}}
+    sub = MockLLM()
+    probed = await review_final(unquoted, [("q1", "Does it have a Most Favored Nation clause?")],
+                                batch=False, client=sub, model="sub", ledger=BudgetLedger(),
+                                negative_audit="probed")
+    assert not sub.calls
+    assert probed["fields"][0]["verdict"] == "supported"
+    assert probed["fields"][0]["reason_code"] == "absence_probe_verified"
+    ev = from_final({**unquoted, "claim_review": {"status": "supported"}},
+                    negative_audit="probed", claim_review_required=True)
+    assert assign_tier(ev) == "medium"
+
+    # Without a full-corpus negative probe, unquoted absence stays insufficient.
+    unprobed = await review_final(unquoted, [("q1", "Does it have a Most Favored Nation clause?")],
+                                  batch=False, client=sub, model="sub", ledger=BudgetLedger(),
+                                  negative_audit="none")
+    assert unprobed["fields"][0]["verdict"] == "insufficient"
+
+
+

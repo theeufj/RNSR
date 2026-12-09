@@ -122,6 +122,32 @@
   - `rnsr.eval.safety_report`: cross-arm report measuring overall/per-class
     accuracy, silent false-acceptance rate on unanswerable/conflict items,
     and DocDB selective accuracy (`high`+`medium` vs `low`, Fisher exact p).
+- Accuracy overhaul — Tracks 1–3 & 5:
+  - **On-demand page vision (`view_page`):** parent-brokered
+    `view_page(doc_id, page, prompt, dpi=150)` renders PDF/image pages via
+    `pypdfium2` outside the sandbox, calls the configured vision model
+    metered through `BudgetLedger`, returns parent-owned `view_N` handles
+    anchored by `png_sha256`, and integrates with `FINAL(answer, views=...)`,
+    `claim_review` (`page_vision` evidence), `AnswerEvidence` (no
+    `zero_quotes` penalty), and `select_mode` visual routing.
+  - **Legal falsification & absence tier-inversion fix:** expanded
+    `DOMAIN_RUBRICS["contracts"]` (`task-requirements-v4`) with operational
+    distinctions for `uncapped_liability`, `termination_for_convenience`,
+    `third_party_beneficiary`, `ip_ownership_assignment`,
+    `volume_restriction`, `post_termination_services`, and
+    `operative_clause_existence`; `gates.py` uses `root_model` for legal
+    clause-falsification review. Added `"not answerable"`, `"no such clause"`,
+    and `"not determinable"` to `AnswerKind.ABSENT` (`rnsr/answer_semantics.py`)
+    and passed `negative_audit` into `claim_review` (`claim-support-v6`) so
+    corpus-wide zero-hit probes verify absence at `medium` tier instead of
+    rejecting 3× and inverting `low` tier.
+  - **Disclose-and-answer & unit synthesis:** updated `requested_period_scope`,
+    `claim_review`, and prompt so shifted fiscal-year labels (e.g. "fiscal
+    2022" ended Jan 2023 when asked for FY2023) report the value and disclose
+    the filing's label rather than abstaining; added cross-section `N`/unit
+    multiplier synthesis (`lacs`, `crores`, `thousands`, `millions`) and
+    2-decimal default precision.
+  - Added `poisoned-matter-hard` (`hard=True`, ~200k-char filler-padded binders).
 
 ### Prior October 2026 changes (included in 1.0.0rc1)
 

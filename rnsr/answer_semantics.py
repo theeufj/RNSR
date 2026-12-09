@@ -51,8 +51,12 @@ def classify_answer(value: object, not_found: str = NOT_FOUND) -> AnswerKind:
     if text in {"", "none", "nil", "unknown", "blank", "leave blank", "not reached",
                 "not specified", "needs review"}:
         return AnswerKind.ABSENT
-    for prefix in {"not found", normalize_label(not_found)} - {""}:
-        if text == prefix or text.startswith(prefix + " ") or text.startswith(prefix + ":"):
+    for prefix in {"not found", "not answerable", "no such clause", "not determinable",
+                   normalize_label(not_found)} - {""}:
+        if text == prefix or (
+            text.startswith(prefix) and len(text) > len(prefix)
+            and text[len(prefix)] in " :.,;-—"
+        ):
             return AnswerKind.ABSENT
     return AnswerKind.VALUE
 

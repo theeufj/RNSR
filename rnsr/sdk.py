@@ -110,9 +110,16 @@ def make_runner(settings: Settings | None = None) -> RootRunner:
         embed_client, embed_model = embed.client, embed.model
     except RuntimeError:
         pass  # rung 4 stays dormant without an embedding provider
+    vision_client, vision_model = None, ""
+    try:
+        vis = router.resolve("vision")
+        vision_client, vision_model = vis.client, vis.model
+    except RuntimeError:
+        pass  # on-demand page vision stays dormant without a vision provider
     return RootRunner(root_client=root.client, root_model=root.model,
                       sub_client=sub.client, sub_model=sub.model,
                       embed_client=embed_client, embed_model=embed_model,
+                      vision_client=vision_client, vision_model=vision_model,
                       settings=settings)
 
 

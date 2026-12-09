@@ -111,7 +111,10 @@ def derived_without_certificate(final: dict, qids: list[str] | None) -> list[str
         digits = _headline_number(answer)
         if digits is None:
             continue
-        quotes = " ".join(q.get("quote", "") for q in report.get("quotes") or [] if isinstance(q, dict))
+        quotes = " ".join(
+            [q.get("quote", "") for q in report.get("quotes") or [] if isinstance(q, dict)]
+            + [v.get("observation", "") for v in report.get("views") or [] if isinstance(v, dict)]
+        )
         if digits in re.sub(r"[^\d.]", "", quotes):
             continue
         flagged.append(qid or "answer")
@@ -318,19 +321,30 @@ async def evaluate_final_gates(
                              health_grade=health_grade)
 
     if run_review:
+        from rnsr.harness.claim_requirements import DOMAIN_RUBRICS, extract_requirements
+
         playbook = getattr(env, "playbook", None)
         domain_rubrics = (
             getattr(playbook, "review_rubrics", None)
             if playbook is not None and getattr(playbook, "review_rubrics", None) is not None
             else None
         )
+        contract_req_ids = {spec["requirement_id"] for _, spec in DOMAIN_RUBRICS["contracts"]}
+        needs_strong_review = any(
+            c["requirement_id"] in contract_req_ids
+            for _, qtext in review_questions
+            for c in extract_requirements(qtext, env.category_definitions, domain_rubrics=domain_rubrics)["checks"]
+        )
+        review_client = runner.root_client if needs_strong_review else runner.sub_client
+        review_model = runner.root_model if needs_strong_review else runner.sub_model
         review = await state.claim_gate.check(
             cell.final, review_questions, batch=bool(batch_questions),
-            client=runner.sub_client, model=runner.sub_model,
+            client=review_client, model=review_model,
             adjudicator=runner.root_client, adjudicator_model=runner.root_model,
             ledger=ledger, category_definitions=env.category_definitions,
             seed=s.llm_seed, certificate_policy=s.claim_review_certificate_policy,
             domain_rubrics=domain_rubrics,
+            negative_audit=state.negative_audit,
         )
         for event in review["events"]:
             trajectory.event("claim_review", **event)

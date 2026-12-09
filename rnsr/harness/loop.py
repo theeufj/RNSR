@@ -215,6 +215,8 @@ class RootRunner:
     settings: Settings = field(default_factory=Settings)
     embed_client: LLMClient | None = None
     embed_model: str = ""
+    vision_client: LLMClient | None = None
+    vision_model: str = ""
 
     def _extract_code(self, text: str) -> str | None:
         """The code cell in a root reply, or None when there is none."""
@@ -307,7 +309,29 @@ class RootRunner:
                              cost_usd=round(usage.cost_usd, 6))
             return {"vectors": vectors}
 
-        return {"llm_batch": llm_batch, "log": log_event, "embed": embed}
+        async def vision(request: dict) -> dict:
+            client = self.vision_client or self.sub_client
+            model = self.vision_model or self.sub_model
+            if client is None or not model:
+                raise RuntimeError("no vision client configured")
+            import base64
+
+            prompt = str(request["prompt"])
+            image_png = base64.b64decode(request["image_png_b64"])
+            ledger.reserve_sub_call()
+            resp = await client.vision(prompt, image_png, model=model, max_tokens=2048)
+            ledger.add_usage(resp.usage)
+            trajectory.event("page_vision",
+                             doc_id=request.get("doc_id"),
+                             page=request.get("page"),
+                             png_sha256=request.get("png_sha256"),
+                             model=resp.model,
+                             input_tokens=resp.usage.input_tokens,
+                             output_tokens=resp.usage.output_tokens,
+                             cost_usd=round(resp.usage.cost_usd, 6))
+            return {"observation": resp.text, "model": resp.model}
+
+        return {"llm_batch": llm_batch, "log": log_event, "embed": embed, "vision": vision}
 
     def _apply_loop_controls(self, cell, observation: str, state: LoopState,
                              ledger: BudgetLedger, trajectory: TrajectoryWriter) -> str:

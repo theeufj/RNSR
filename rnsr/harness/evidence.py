@@ -44,6 +44,9 @@ def _docs_from_verification(verification: object) -> list[str]:
         for q in report.get("quotes") or []:
             if isinstance(q, dict) and q.get("doc_id"):
                 docs.append(str(q["doc_id"]))
+        for v in report.get("views") or []:
+            if isinstance(v, dict) and v.get("doc_id"):
+                docs.append(str(v["doc_id"]))
     return list(dict.fromkeys(docs))
 
 
@@ -189,6 +192,7 @@ def from_final(
         reports = _reports(verification)
 
     quotes = [q for r in reports for q in (r.get("quotes") or [])]
+    views = [v for r in reports for v in (r.get("views") or []) if isinstance(v, dict)]
     quotes_total = len(quotes)
     quotes_verified = sum(1 for q in quotes if isinstance(q, dict) and q.get("matched"))
     third_strike = any(r.get("third_strike") for r in reports)
@@ -230,7 +234,7 @@ def from_final(
         source = "final"
         flagged_zero = flagged_zero or quotes_total == 0
 
-    zero_quotes = flagged_zero or (source == "final" and quotes_total == 0)
+    zero_quotes = (flagged_zero or (source == "final" and quotes_total == 0)) and not views
     combined_statuses = list(dict.fromkeys(
         [*list(cited_table_statuses or []), *[t.get("status", "unknown") for t in source_tables]]))
     if cited_table_statuses:

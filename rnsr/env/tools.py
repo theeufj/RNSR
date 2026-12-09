@@ -173,8 +173,8 @@ def build_namespace(corpus_db: str, child, init_msg: dict) -> dict:
         return "\n".join(out) if out else "[grep] no matches"
 
     def FINAL(answer=None, quotes=None, *, calc=None, calcs=None, template=None,
-              decimals=None, classification=None):  # noqa: N802
-        """Unified finalization: quoted text, source-bound calculation, or classification aggregate.
+              decimals=None, classification=None, views=None):  # noqa: N802
+        """Unified finalization: quoted text, source-bound calculation, page vision, or classification aggregate.
 
         With ``calc=``/``calcs=`` the answer text is the parent-rendered
         ``template``; the certificate carries its own source spans, so
@@ -212,6 +212,17 @@ def build_namespace(corpus_db: str, child, init_msg: dict) -> dict:
                 classification.get("labels"),
                 annotation_version=classification.get("annotation_version"),
             )
+        if views is not None:
+            from rnsr.env.final_answer import FinalAnswer
+
+            _check_generation()
+            view_ids = [views] if isinstance(views, str) else list(views)
+            if not 1 <= len(view_ids) <= 6 or any(not isinstance(v, str) for v in view_ids):
+                raise ValueError("FINAL(views=...) requires 1-6 view_page result ids")
+            qlist = [quotes] if isinstance(quotes, str) else list(quotes or [])
+            raise FinalAnswer(answer, is_var=False, verification={
+                "check": "page_vision", "view_ids": view_ids, "quotes": qlist,
+            })
         from rnsr.env.final_answer import FinalAnswer
         from rnsr.env.finalize import validate_final
 
@@ -299,6 +310,21 @@ def build_namespace(corpus_db: str, child, init_msg: dict) -> dict:
         """Exact power-of-10 unit scaling (e.g. power=-3 converts thousands->millions or millions->billions)."""
         return child.rpc({'op': 'calculation', 'action': 'scale_10',
                           'operand_id': operand_id, 'power': power})['result']
+
+    def view_page(
+        doc_id,
+        page,
+        prompt="Describe all charts, figures, diagrams, logos, tables, colors, and visual elements on this page in full detail, including exact labels and numbers.",
+        *,
+        dpi=150,
+    ):
+        """Render one page of a PDF/image document in the parent and inspect it with vision.
+
+        Returns {'id': 'view_N', 'doc_id', 'page', 'png_sha256', 'observation', 'model'}.
+        Pass views=[v['id']] to FINAL(answer, views=[v['id']]) for visual answers.
+        """
+        return child.rpc({'op': 'page_vision', 'doc_id': doc_id, 'page': page,
+                          'prompt': prompt, 'dpi': dpi})['result']
 
     def table_groups(min_overlap: float = 0.75) -> list[dict]:
         """Cluster extracted tables by normalized non-annotation header similarity.
@@ -415,6 +441,7 @@ def build_namespace(corpus_db: str, child, init_msg: dict) -> dict:
         "source_text_number": source_text_number,
         "calculate": calculate,
         "scale_10": scale_10,
+        "view_page": view_page,
         "aggregate": aggregate,
         "calculate_financial": calculate_financial,
         "calculation": calculation,

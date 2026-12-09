@@ -160,8 +160,19 @@ FINAL(answer, quotes=["..."]) submits a quoted answer (1-6 short verbatim \
 source quotes verified by code; failing quotes are rejected). For derived \
 answers, pass calc=result_id (or FINAL_CALC), calcs={{'a': id1, ...}} with \
 template='...' and decimals=2 (or FINAL_CALCS), or classification={{...}} \
-(or FINAL_CLASSIFICATION). For batches, FINAL_BATCH(answers, quotes=..., \
-calcs=..., classifications=...) binds each field cleanly.
+(or FINAL_CLASSIFICATION). For visual answers backed by view_page(), pass \
+FINAL(answer, views=[v['id']]) (optionally with quotes=[...]). For batches, \
+FINAL_BATCH(answers, quotes=..., calcs=..., classifications=...) binds each \
+field cleanly.
+- On-demand page vision: \
+view_page(doc_id, page, prompt="...") renders 1-indexed `page` of `doc_id` in \
+the parent and inspects the page image with a vision model, returning \
+`{{'id': 'view_N', 'observation': ..., 'png_sha256': ...}}`. Use view_page() \
+whenever a question asks about charts, figures, diagrams, logos, images, \
+colors, cover photos, page layout, OR when an extracted table looks garbled \
+or missing columns. Pass `views=[v['id']]` to FINAL() for answers grounded in \
+page vision — do NOT give up with 'Not answerable' on a visual question \
+without inspecting the relevant page(s) via view_page() first.
 - Source-bound arithmetic for derived numeric answers: \
 source_number(table, rowid, column) returns an original numeric cell's id, \
 value, raw value and exact source span. calculate(operation, operand_ids) \
@@ -195,8 +206,16 @@ tables. Submit via FINAL(calc=agg['id']) or FINAL_BATCH(..., calcs={{qid: ...}})
 Aggregate ids are valid operands for calculate(). Exclude total/subtotal rows \
 in your predicate; the certificate binds exactly the rows it matches.
 - Numeric answers: state the number first, in the form the question implies \
-(percentages as 7.9%, ratios as 0.01, money with its unit and scale), then at \
-most one short sentence of formula or source. FINAL(calc=...) alone presents the \
+(percentages as 7.92%, ratios as 0.01, money with its unit and scale; default \
+to 2 decimal places unless the question specifies otherwise), then at \
+most one short sentence of formula or source. Before declaring a count or \
+dollar figure absent, check methodology notes, headers, and cover pages for \
+sample sizes (N) or unit multipliers (thousands, millions, lacs=10^5, \
+crores=10^7) and convert to the exact unit asked. When a filing covers a \
+12-month period ending in the requested year under a shifted fiscal label \
+(e.g. 'fiscal 2022' ended Jan 2023 when asked for FY2023), answer the figure \
+and explicitly disclose the filing's exact period label/end date instead of \
+abstaining. FINAL(calc=...) alone presents the \
 certified value to four decimal places and nothing else. For rounding, percent \
 signs, units or a verdict add template= and decimals=: \
 FINAL(calc=r['id'], template='No. The ratio is {{value}}, below one.', \

@@ -1,0 +1,85 @@
+{
+ "version": "financebench-adjudication-2026-12-09",
+ "basis": "The 13 FinanceBench questions scored wrong in all 12 reading runs across 4 systems (whole-document x3, Classic x3, DCI x3, DocDB x3; runs/public-full, runs/public-dec, runs/public-dec-fix) under Gemini judge v4 with zero failed calls.",
+ "note": "Used by rnsr.eval.public_arms_report --adjudication to report a clean-subset accuracy alongside (never instead of) the raw full-set accuracy. Only entries with exclude_from_clean_subset=true are excluded from the clean subset; rounding-only cases already handled by financebench_overlay.json are recorded here for completeness with exclude_from_clean_subset=false.",
+ "entries": {
+  "financebench_id_05718": {
+   "category": "rounding_in_gold",
+   "exclude_from_clean_subset": false,
+   "gold": "$0.40",
+   "reason": "Filing states $389M ($0.389B) dividends paid; gold rounds to one decimal ($0.40). Handled by narrow gold_overlay."
+  },
+  "financebench_id_00005": {
+   "category": "unstated_convention",
+   "exclude_from_clean_subset": true,
+   "gold": "Yes. Corning had a positive working capital amount of $831 million by FY 2022 close. This answer considers only operating current assets and current liabilities...",
+   "reason": "Question asks for working capital without specifying operating-only exclusion of cash and short-term debt; all arms compute standard total current assets minus total current liabilities ($2,278M) and agree on 'Yes'."
+  },
+  "financebench_id_00080": {
+   "category": "unstated_convention",
+   "exclude_from_clean_subset": true,
+   "gold": "Yes. Paypal has a positive working capital of $ 1.6Bn as of FY2022 end.",
+   "reason": "Question asks for working capital without specifying operating-only exclusion of cash and short-term investments; all arms compute standard total current assets minus total current liabilities ($12,416M) and agree on 'Yes'."
+  },
+  "financebench_id_00540": {
+   "category": "unstated_convention",
+   "exclude_from_clean_subset": true,
+   "gold": "AES has converted inventory 9.5 times in FY 2022.",
+   "reason": "Question asks for inventory turnover without specifying ending vs average inventory; gold uses ending inventory (10,069/1,055 = 9.5x) while textbook average inventory gives 12.1x."
+  },
+  "financebench_id_00790": {
+   "category": "unstated_convention",
+   "exclude_from_clean_subset": true,
+   "gold": "Yes, CVS Health requires an extensive asset base to operate, which is evident from its ROA of only 1.82%...",
+   "reason": "Subjective capital-intensity rubric: gold judges Yes from total assets/ROA (dominated by goodwill); all reading arms judge No from PP&E/assets (5.6%) and capex/revenue (0.85%)."
+  },
+  "financebench_id_00799": {
+   "category": "unstated_convention",
+   "exclude_from_clean_subset": true,
+   "gold": "The quick ratio has slightly improved from 0.67 times to 0.69 times between FY 2023 and FY 2022.(3.4% jump)",
+   "reason": "Question does not specify quick-ratio definition; gold uses (current assets - inventories)/CL (0.67->0.69) while all arms use (cash + receivables)/CL (0.53->0.57) and agree it improved."
+  },
+  "financebench_id_00807": {
+   "category": "unstated_convention",
+   "exclude_from_clean_subset": true,
+   "gold": "No. The quick ratio for 3M was 0.96 by Jun'23 close...",
+   "reason": "Question does not specify quick-ratio definition; gold uses (current assets - inventories)/CL (0.96) while all arms use (cash + marketable securities + AR)/CL (0.85) and agree on 'No'."
+  },
+  "financebench_id_01902": {
+   "category": "unstated_convention",
+   "exclude_from_clean_subset": true,
+   "gold": "The entertainment segment experienced the highest growth of 9% during Q2 FY2024...",
+   "reason": "Ambiguous 'performed the best (by top line)': gold ranks by YoY percentage growth (Entertainment +9%), while all arms rank by total domestic revenue (Computing & Mobile Phones $3,674M)."
+  },
+  "financebench_id_01911": {
+   "category": "unstated_convention",
+   "exclude_from_clean_subset": true,
+   "gold": "As adjusted EBIT is negative, coverage ratio is zero",
+   "reason": "MGM does not report an Adjusted EBIT line in the release, and clipping a negative coverage ratio to zero is an unstated convention."
+  },
+  "financebench_id_02119": {
+   "category": "unstated_convention",
+   "exclude_from_clean_subset": true,
+   "gold": "They could receive $66.56 per share.",
+   "reason": "Question asks liquidation proceeds per share without specifying tangible vs total book value; gold uses TBVPS ($66.56) while all arms compute BVPS ($82.31)."
+  },
+  "financebench_id_10420": {
+   "category": "unstated_convention",
+   "exclude_from_clean_subset": true,
+   "gold": "-0.02",
+   "reason": "Question says 'FY2022 net income' without specifying attributable to parent vs consolidated; gold uses Net Income Attributable to AES (-$546M / avg assets = -1.53% -> -0.02) while arms used consolidated Net Loss (-$505M = -1.42%)."
+  },
+  "financebench_id_00283": {
+   "category": "disputed_gold",
+   "exclude_from_clean_subset": true,
+   "gold": "77.78",
+   "reason": "Filing states 'expect to incur costs of approximately $700 million ... of which approximately 90% has been incurred'; 10% remaining of $700M is $70M, whereas gold's justification computes 700/9 = 77.78."
+  },
+  "financebench_id_02419": {
+   "category": "disputed_gold",
+   "exclude_from_clean_subset": true,
+   "gold": "Yes, it's spinning off Upjohn.",
+   "reason": "Factually stale gold: Pfizer completed the Upjohn spin-off (combining with Mylan to form Viatris) in November 2020; as of Q2 2023 only residual separation costs remain."
+  }
+ }
+}

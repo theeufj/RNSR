@@ -101,6 +101,12 @@ FINAL_CALCS(
 )
 ```
 
+The unified `FINAL` takes the same forms: `FINAL(calc=id)` submits the raw
+result, `FINAL(calc=id, template="No. The quick ratio is {value}.", decimals=2)`
+renders one result into a sentence, and `FINAL(calcs={...}, template=...)`
+renders several. Answer text passed beside `calc=` without a template is
+refused, not dropped: a bare number does not answer a yes/no question.
+
 Templates accept named result placeholders, not numeric literals, attribute
 lookups, or arbitrary formatting. Rounding occurs in the parent. Raw results,
 input identities, source contexts, and the operation graph remain in the proof.

@@ -185,3 +185,71 @@ def test_semantic_count_comparison_and_extrema_require_parent_proof(question, de
 ])
 def test_factual_counts_and_single_classifications_keep_source_review(question, definitions):
     assert extract_requirements(question, definitions)['required_parent_proofs'] == []
+
+
+def test_period_unit_and_comparison_requirements_fire_on_general_questions():
+    def ids(q: str) -> set[str]:
+        return {c['requirement_id'] for c in extract_requirements(q)['checks']}
+
+    assert 'requested_period_scope' in ids('What was revenue in FY2022?')
+    assert 'requested_period_scope' in ids('In 2022 Q2, which segment had the highest net income?')
+    assert 'requested_comparison_coverage' in ids('In 2022 Q2, which segment had the highest net income?')
+    assert 'requested_unit_and_scale' in ids('What were FY2017 total current liabilities in USD millions?')
+    assert 'requested_unit_and_scale' in ids('What percentage of FY2023 spend occurred in Q4?')
+    assert ids('Who signed the agreement?') == set()
+
+
+async def test_claim_review_forwards_table_header_page_headings_and_scale_factor():
+    submitted = {
+        "value": "0.39 billion USD",
+        "verification": {
+            "passed": True,
+            "check": "source_bound_calculations",
+            "answer": "0.39 billion USD",
+            "quotes": [{
+                "quote": "389", "matched": True, "doc_id": "doc", "char_start": 100, "char_end": 103,
+                "source_context": {
+                    "page": 5, "heading_paths": ["Cash Flows"],
+                    "page_headings": ["Consolidated Statements", "Cash Flows"],
+                    "table_header": "(in millions)\n| 2020 | 2019",
+                    "text": "Dividends paid | 389 | 353",
+                },
+            }],
+            "records": [
+                {"id": "src_1", "kind": "source", "value": "389"},
+                {"id": "calc_1", "kind": "calculation", "value": "0.389", "operation": "scale_10",
+                 "power": -3, "factor": "0.001", "operand_ids": ["src_1"]},
+            ],
+        },
+    }
+    sub = ChecklistReviewer()
+    res = await review_final(submitted, [("q1", "What were FY2020 dividends in USD billions?")],
+                             batch=False, client=sub, model="sub", ledger=BudgetLedger())
+    assert res["fields"][0]["verdict"] == "supported"
+    field = json.loads(sub.calls[0]["prompt"])["fields"][0]
+    assert field["evidence"][0]["table_header"] == "(in millions)\n| 2020 | 2019"
+    assert field["evidence"][0]["page_headings"] == ["Consolidated Statements", "Cash Flows"]
+    proof = next(e for e in field["evidence"] if e["evidence_id"] == "f0p0")
+    assert proof["records"][1]["power"] == -3 and proof["records"][1]["factor"] == "0.001"
+
+
+def test_lexical_quote_limit_allows_six_segment_quotes_and_rejects_seven():
+    from rnsr.env.finalize import MAX_QUOTES_PER_FIELD, validate_final
+    from rnsr.env.verify import Verifier
+    from rnsr.harness.claim_review import _evidence
+
+    assert MAX_QUOTES_PER_FIELD == 6
+    text = "\n".join(f"Segment {i}: net income {i * 100}" for i in range(1, 8))
+    verifier = Verifier({"doc": text})
+    try:
+        six = [f"Segment {i}: net income {i * 100}" for i in range(1, 7)]
+        rep = validate_final("Segment 6 had the highest.", six, verifier)
+        assert rep["passed"] and len(rep["quotes"]) == 6
+        ev, truncated = _evidence(rep, "f0")
+        assert len(ev) == 6 and not truncated
+        with pytest.raises(ValueError, match="1-6 short source quotes"):
+            validate_final("Segment 7 had the highest.", six + ["Segment 7: net income 700"], verifier)
+    finally:
+        verifier.close()
+
+

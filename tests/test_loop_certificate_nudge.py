@@ -33,3 +33,15 @@ def test_headline_number_prefers_quantities_over_dates_and_years():
     assert _headline_number("Amazon's FY2017 DPO is 93.86 days. Formula: 365 x AP") == "93.86"
     assert _headline_number("In 2022 the company reported 3 segments.") == "3"
     assert _headline_number("Gross margin is not a useful metric. It had 2 lines.") is None   # second sentence
+    assert _headline_number("No acquisitions in fiscal 2022 (ended Jan 28, 2023) or 2021 (ended Jan 29, 2022).") is None
+    assert _headline_number("Per Note 2 of the Q2 2023 10-Q, no spin-off is planned.") is None
+
+
+def test_answer_form_gap_catches_raw_table_rows_and_double_negatives():
+    from rnsr.harness.gates import answer_form_gap
+
+    assert answer_form_gap({"value": "Total current liabilities | 5,466,312 | 4,586,657"}, None) is not None
+    assert answer_form_gap({"value": "The effective tax rate decreased by -3.0 percentage points."}, None) is not None
+    assert answer_form_gap({"value": "The effective tax rate changed by -3.0 percentage points."}, None) is None
+    assert answer_form_gap({"value": "$5,466.3 million in FY2017."}, None) is None
+

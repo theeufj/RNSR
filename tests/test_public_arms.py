@@ -58,3 +58,25 @@ def test_report_flags_rows_no_judge_decided(tmp_path):
     assert s["totals"]["docdb"]["judge_unavailable"] == 1 and s["totals"]["stuffing"]["judge_unavailable"] == 0
     md = (tmp_path / "fb-report.md").read_text()
     assert "**Unjudged rows.**" in md and "1 DocDB row(s)" in md and "lower bounds" in md
+
+
+def test_report_adjudicated_clean_subset_preserves_raw_totals(tmp_path):
+    for system, vals in (("stuffing", [("q1", False), ("q2", True)]),
+                         ("docdb", [("q1", False), ("q2", True)])):
+        d = tmp_path / f"fb-{system}"
+        d.mkdir()
+        (d / "results.jsonl").write_text("\n".join(json.dumps({
+            "qid": q, "task_class": "numeric", "predicted": "x", "gold": "g", "correct": ok,
+            "status": "final", "latency_s": 1.0, "cost_usd": 0.5, "sub_calls": 0,
+            "iterations": 1, "scored_by": "judge", "tier": "high"}) for q, ok in vals))
+    adj = tmp_path / "adj.json"
+    adj.write_text(json.dumps({"version": "v1", "entries": {
+        "q1": {"category": "unstated_convention", "exclude_from_clean_subset": True, "reason": "disputed"}
+    }}))
+    s = build(tmp_path, "fb", ["stuffing", "docdb"], adjudication=adj)
+    assert s["totals"]["docdb"]["correct"] == 1 and s["n"] == 2
+    assert s["adjudicated"]["excluded_qids"] == ["q1"]
+    assert s["adjudicated"]["totals"]["docdb"]["correct"] == 1 and s["adjudicated"]["totals"]["docdb"]["n"] == 1
+    md = (tmp_path / "fb-report.md").read_text()
+    assert "## Adjudicated clean subset" in md and "| DocDB | 1 / 1 | 100.0%" in md
+

@@ -321,6 +321,38 @@ class CalculationRegistry:
                             'period': None,
                             'metadata_check': 'operand units/periods retained; compatibility not certified'}, 'calc_')
 
+    def scale_10(self, operand_id: str, power: int) -> dict:
+        """Exact power-of-10 unit scaling (e.g. -3 converts thousands->millions or millions->billions).
+
+        Only integer powers of 10 in [-12, 12] are permitted; arbitrary literal
+        constants remain forbidden.
+        """
+        self._check_deadline()
+        if type(power) is not int or power == 0 or not -12 <= power <= 12:
+            raise ValueError("scale_10 power must be a non-zero integer from -12 to 12")
+        operand = self._lookup(operand_id)
+        sources = ([operand['id']] if operand['kind'] in ('source', 'aggregate')
+                   else list(operand['source_ids']))
+        if self.max_sources and len(sources) > self.max_sources:
+            raise ValueError("calculation exceeds the source evidence limit")
+        self._validate_sources(sources)
+        try:
+            with localcontext() as ctx:
+                ctx.prec = PRECISION
+                ctx.rounding = ROUND_HALF_EVEN
+                factor = Decimal(10) ** power
+                rendered = _render(_decimal(operand['value']) * factor)
+                factor_str = _render(factor)
+        except DecimalException as exc:
+            raise ValueError("invalid decimal scaling calculation") from exc
+        return self._store({'kind': 'calculation', 'value': rendered,
+                            'operation': 'scale_10', 'power': power, 'factor': factor_str,
+                            'operand_ids': [operand_id], 'source_ids': sources,
+                            'precision': PRECISION, 'rounding': 'ROUND_HALF_EVEN',
+                            'unit': None, 'period': None,
+                            'metadata_check': 'power-of-10 unit scale; verify factor matches source table unit header'},
+                           'calc_')
+
     # --- aggregate certificate ----------------------------------------------
 
     def _row_fact(self, row, *, numeric: bool = True) -> dict:
@@ -596,7 +628,8 @@ class CalculationRegistry:
         records, reports, values = {}, [], {}
         for name, result_id in results.items():
             result = self.get(result_id)
-            _presented, report = self.resolve_final(result_id, result['value'])
+            _presented, report = self.resolve_final(
+                result_id, result['value'], _allow_source=self._metric_contract is None)
             values[name] = result['value']     # templates round the raw value themselves
             reports.append(report)
             records.update({record['id']: record for record in report['records']})
@@ -662,9 +695,10 @@ class CalculationRegistry:
                 'quotes': [], 'metric_contract': self._metric_contract.describe(),
                 'claim_support': 'not_checked'}
 
-    def resolve_final(self, result_id: str, submitted_value) -> tuple[str, dict]:
+    def resolve_final(self, result_id: str, submitted_value, *, _allow_source: bool = False) -> tuple[str, dict]:
         result = self.get(result_id)
-        if result['kind'] not in ('calculation', 'aggregate'):
+        allowed = ('calculation', 'aggregate', 'source') if _allow_source else ('calculation', 'aggregate')
+        if result['kind'] not in allowed:
             raise ValueError("FINAL_CALC requires a calculation or aggregate result id")
         if self._metric_contract is not None and (
                 result_id != self._metric_result_id
@@ -672,9 +706,10 @@ class CalculationRegistry:
             raise ValueError("FINAL_CALC result does not satisfy the caller-issued metric contract")
         if not isinstance(submitted_value, str) or submitted_value not in (result['value'], present(result['value'])):
             raise ValueError("FINAL_CALC value differs from the parent calculation result")
-        facts = [self.get(source_id) for source_id in result['source_ids']]
-        if result['kind'] == 'aggregate':
+        if result['kind'] in ('aggregate', 'source'):
             facts = [result]
+        else:
+            facts = [self.get(source_id) for source_id in result['source_ids']]
         quotes = []
         for fact in facts:
             if fact['kind'] == 'aggregate':

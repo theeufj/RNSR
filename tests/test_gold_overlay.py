@@ -19,9 +19,16 @@ def test_bundled_overlay_accepts_the_documented_equivalents_only():
     # sign convention: both magnitudes for both years must be present
     assert ov.accepts("financebench_id_00585", "The rate fell from 14.8% in FY2021 to (0.6)% in FY2022.")
     assert not ov.accepts("financebench_id_00585", "The rate was (0.6)% in FY2022.")
+    # rounding-only equivalents backed by FinanceBench's own justification column
+    assert ov.accepts("financebench_id_04854", "General Mills FY2020 free cash flow is $3,215.4 million.")
+    assert ov.accepts("financebench_id_04171", "Accounts payable was $302.6 million.")
+    assert not ov.accepts("financebench_id_04171", "Accounts payable was $302,578 thousand.")
+    assert ov.accepts("financebench_id_05718", "American Water Works paid 0.389 billion USD in cash dividends.")
+    assert not ov.accepts("financebench_id_05718", "American Water Works paid $389 million.")
     # golds that are wrong by their own definition are not overlaid
     assert not ov.accepts("financebench_id_10420", "-1.42%")
     assert not ov.accepts("financebench_id_00283", "70")
+    assert not ov.accepts("financebench_id_02419", "No")
     assert not ov.accepts("unknown_qid", "anything")
 
 

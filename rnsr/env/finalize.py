@@ -4,7 +4,7 @@ from __future__ import annotations
 from rnsr.answer_semantics import requires_quote
 
 MAX_FINAL_FIELDS = 1000
-MAX_QUOTES_PER_FIELD = 3
+MAX_QUOTES_PER_FIELD = 6
 MAX_QUOTE_CHARS = 20_000
 MAX_TOTAL_QUOTE_CHARS = 200_000
 
@@ -38,7 +38,7 @@ def validate_final(value, quotes, verifier, *, batch: bool = False) -> dict:
             raise ValueError("FINAL rejected: a value-bearing answer requires supporting source quotes")
         return {"passed": False, "answer": str(value), "quotes": [], "zero_quotes": True}
     if len(quotes) > MAX_QUOTES_PER_FIELD or any(len(q) > MAX_QUOTE_CHARS for q in quotes):
-        raise ValueError("FINAL rejected: supply 1-3 short source quotes")
+        raise ValueError(f"FINAL rejected: supply 1-{MAX_QUOTES_PER_FIELD} short source quotes")
     report = verifier.verify(str(value), quotes)
     if not report["passed"]:
         raise ValueError("FINAL rejected: quotes do not match retained source text")

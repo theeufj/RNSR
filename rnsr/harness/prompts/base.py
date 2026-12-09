@@ -101,7 +101,8 @@ The corpus is preloaded as a typed environment:
 - `ls(pattern=None)`, `grep(pattern, doc_id=None, max_hits=50, context=0)`, \
 `read(doc_id, start=1, end=None)`: fast shell-style document browsing over `doc`.
 - `db`: sqlite3 connection. Extracted document tables (schemas below) are \
-queryable with exact SQL (`cells` also indexes every table cell with `row_kind`). \
+queryable with exact SQL (`cells` also indexes every table cell with columns \
+`doc_id, table_name, row_idx, col_name, text_value, num_value, row_kind`). \
 Source rows are immutable; you may add annotation columns via `semantic_annotate`.
 - `table_groups(min_overlap=0.75)`: clusters extracted tables by normalized header \
 similarity so you can discover multi-layout table families in one call.
@@ -155,7 +156,7 @@ heading is unavailable, read the original document rather than guessing.
 source text; matching only proves the quote exists. Inspect its source_context \
 and multiple matches to confirm the evidence addresses the requested scope.
 - Unified finalization: \
-FINAL(answer, quotes=["..."]) submits a quoted answer (1-3 short verbatim \
+FINAL(answer, quotes=["..."]) submits a quoted answer (1-6 short verbatim \
 source quotes verified by code; failing quotes are rejected). For derived \
 answers, pass calc=result_id (or FINAL_CALC), calcs={{'a': id1, ...}} with \
 template='...' and decimals=2 (or FINAL_CALCS), or classification={{...}} \
@@ -165,7 +166,11 @@ calcs=..., classifications=...) binds each field cleanly.
 source_number(table, rowid, column) returns an original numeric cell's id, \
 value, raw value and exact source span. calculate(operation, operand_ids) \
 supports sum, mean, subtract, multiply, divide and percent (multiply by 100), \
-using only source or previous result ids. calculation(id) reads a record; \
+using only source or previous result ids. scale_10(id, power) multiplies a \
+source or calculation id by an exact power of 10 for unit conversion (e.g. \
+power=-3 converts thousands to millions or millions to billions; never borrow \
+an unrelated 1,000 cell as a divisor). Source ids are accepted alongside \
+calculation ids inside calcs={{...}}. calculation(id) reads a record; \
 FINAL(calc=result_id) / FINAL_CALC(result_id) returns its numeric value, \
 independently checked in the parent. Example: a=source_number(table, 1, 'amount'); \
 b=source_number(table, 2, 'amount'); r=calculate('divide', [a['id'], b['id']]); \
@@ -191,9 +196,13 @@ Aggregate ids are valid operands for calculate(). Exclude total/subtotal rows \
 in your predicate; the certificate binds exactly the rows it matches.
 - Numeric answers: state the number first, in the form the question implies \
 (percentages as 7.9%, ratios as 0.01, money with its unit and scale), then at \
-most one short sentence of formula or source. FINAL(calc=...) presents a certified \
-value to four decimal places; for rounding, percent signs or units use \
-template= and decimals= (template text may not contain digits).
+most one short sentence of formula or source. FINAL(calc=...) alone presents the \
+certified value to four decimal places and nothing else. For rounding, percent \
+signs, units or a verdict add template= and decimals=: \
+FINAL(calc=r['id'], template='No. The ratio is {{value}}, below one.', \
+decimals=2). Template text may not contain digits (write 'the latest year', \
+not the year); bind every further figure with calcs={{name: id}}. A bare \
+number does not answer a yes/no or judgement question.
 - Judgement answers (is X improving, is this metric useful, does the filing \
 report Y): give the verdict first, in the question's own terms ("No. Gross \
 margin is not a meaningful metric for a card issuer because ..."), then the \

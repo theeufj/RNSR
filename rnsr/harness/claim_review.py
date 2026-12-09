@@ -42,7 +42,7 @@ MIN_REMAINING_S = 1.0
 # a tighter cap truncates the JSON, the parse fails, and the unresolved review
 # sends the draft back to the root for another round. Output is billed as used.
 MAX_OUTPUT_TOKENS = 8192
-PROMPT_VERSION = "claim-support-v4"
+PROMPT_VERSION = "claim-support-v5"
 _CALCULATION_CHECKS = {"source_bound_calculation", "source_bound_calculations"}
 
 SYSTEM = """You are an evidence-support reviewer, not an answer writer.
@@ -58,7 +58,13 @@ For each field return supported, contradicted, or insufficient:
 - insufficient: evidence is absent, ambiguous, partial, or cannot establish the
   requested relation/category. A related concept is not the requested property.
 Check the exact person/company, fiscal year or period, requested metric, scope,
-denominator, formula convention, and category. A licence is not an ownership
+denominator, formula convention, and category. Inspect table_header and
+page_headings on every evidence item to verify the column period, unit banner
+(e.g. in thousands vs in millions), and consolidation scope: never accept a
+single operating segment or subsidiary total for a company-wide consolidated
+figure unless the question asks for that segment. Reject a raw pipe-delimited
+table row submitted as the whole answer and reject double-negative polarity
+wording (e.g. "decreased by -3%"). A licence is not an ownership
 transfer; a non-compete is not necessarily exclusivity. Related subject matter
 cannot substitute for the requested property. Apply caller category definitions.
 For who/with whom questions, a role (e.g. mother, witness, counterparty) is not a
@@ -94,7 +100,10 @@ quote locations may have different scopes; do not silently select a convenient
 one. Evidence is bounded and may omit relevant qualifications or cross-references.
 For a requested financial calculation, computed numeric claims require a supplied
 parent arithmetic proof: inspect source values, periods/units, formula and input
-roles. Correct arithmetic alone does not establish the requested metric. A
+roles. A parent scale_10 record multiplies by an exact power of 10 (10^power)
+for unit conversion: verify that power matches the conversion between the source
+table's unit header and the question's requested unit. Correct arithmetic alone
+does not establish the requested metric. A
 directly reported value need not be recalculated. Directional/narrative questions
 (e.g. whether payroll pressure increased margins) can be supported by relevant
 prose without unavailable precise numbers. Classification aggregate proofs bind
@@ -172,7 +181,7 @@ def _evidence(report: object, field_id: str) -> tuple[list[dict], bool]:
     evidence = []
     quotes = report.get("quotes") or []
     certified = report.get("check") in _CALCULATION_CHECKS | {"classification_aggregate"}
-    quote_limit = 32 if certified else 3
+    quote_limit = 32 if certified else 6
     if not isinstance(quotes, list):
         raise ValueError("evidence_limit")
     truncated = False
@@ -224,6 +233,12 @@ def _evidence(report: object, field_id: str) -> tuple[list[dict], bool]:
                 "source_context": snippet[:MAX_CONTEXT_CHARS],
                 "fully_quoted_sections": covered_sections,
             }
+            page_headings = context.get("page_headings")
+            if isinstance(page_headings, list) and page_headings:
+                base["page_headings"] = [str(h)[:500] for h in page_headings[:4]]
+            table_header = context.get("table_header")
+            if isinstance(table_header, str) and table_header.strip():
+                base["table_header"] = table_header[:600]
             # Segments retain the whole verified span's coordinates, not
             # invented offsets into whitespace-normalized quotation text.
             segments = [text[i:i + MAX_QUOTE_CHARS] for i in range(0, len(text), MAX_QUOTE_CHARS)] or [""]
@@ -248,8 +263,8 @@ def _proof(report: object, field_id: str) -> list[dict]:
         if not isinstance(records, list) or not records:
             return []
         keys = {"id", "kind", "value", "raw_value", "quote", "unit", "period",
-                "operation", "operand_ids", "source_ids", "precision", "rounding",
-                "metadata_check",
+                "operation", "power", "factor", "operand_ids", "source_ids", "precision",
+                "rounding", "metadata_check",
                 # aggregate certificate: the exact row set is bound by digest; the
                 # reviewer sees its size, scope and a sample, not every row
                 "n_rows", "rows_digest", "tables", "documents", "columns", "min", "max",
@@ -571,7 +586,8 @@ def _resolves_objection(resolution: object, objection: dict, evidence: list[dict
                 or not text.strip()):
             return False
         source = by_id[ref]
-        snippets = [source.get("quote", ""), source.get("source_context", "")]
+        snippets = [source.get("quote", ""), source.get("source_context", ""),
+                    source.get("table_header", "")]
         if "records" in source:
             snippets.append(_json(source["records"]))
         if "classification" in source:

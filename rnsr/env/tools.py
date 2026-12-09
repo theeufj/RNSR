@@ -174,13 +174,36 @@ def build_namespace(corpus_db: str, child, init_msg: dict) -> dict:
 
     def FINAL(answer=None, quotes=None, *, calc=None, calcs=None, template=None,
               decimals=None, classification=None):  # noqa: N802
-        """Unified finalization: quoted text, source-bound calculation, or classification aggregate."""
+        """Unified finalization: quoted text, source-bound calculation, or classification aggregate.
+
+        With ``calc=``/``calcs=`` the answer text is the parent-rendered
+        ``template``; the certificate carries its own source spans, so
+        ``quotes`` are not needed. Wording passed any other way is refused
+        rather than dropped: a judgement question answered with a bare number
+        is a wrong answer, however well certified the number is.
+        """
+        if calc is not None and calcs is not None:
+            raise ValueError("FINAL takes calc= (one result) or calcs= (several), not both")
+        if calc is not None or calcs is not None:
+            if template is None and answer is not None:
+                raise ValueError(
+                    "FINAL(calc=...) does not accept answer text: it would be discarded. Put the "
+                    "sentence in template='... {value} ...' (digits only via placeholders; bind "
+                    "further figures with calcs={name: id}), or omit it to submit the bare value")
+            if template is not None and not isinstance(template, str):
+                raise ValueError("FINAL template must be a string")
         if calc is not None:
+            if template is not None:
+                return FINAL_CALCS(template, {'value': calc}, decimals=decimals)
+            if decimals is not None:
+                return FINAL_CALCS('{value}', {'value': calc}, decimals=decimals)
             return FINAL_CALC(calc)
         if calcs is not None:
             if not isinstance(template, str):
                 raise ValueError("FINAL(calcs=...) requires template=...")
             return FINAL_CALCS(template, calcs, decimals=decimals)
+        if template is not None or decimals is not None:
+            raise ValueError("FINAL template=/decimals= require calc= or calcs=")
         if classification is not None:
             if not isinstance(classification, dict):
                 raise ValueError("FINAL(classification=...) requires a dict with table/column/operation")
@@ -271,6 +294,11 @@ def build_namespace(corpus_db: str, child, init_msg: dict) -> dict:
         """Decimal arithmetic over source/result IDs; no literal replacement operands."""
         return child.rpc({'op': 'calculation', 'action': 'compute',
                           'operation': operation, 'operand_ids': operand_ids})['result']
+
+    def scale_10(operand_id, power):
+        """Exact power-of-10 unit scaling (e.g. power=-3 converts thousands->millions or millions->billions)."""
+        return child.rpc({'op': 'calculation', 'action': 'scale_10',
+                          'operand_id': operand_id, 'power': power})['result']
 
     def table_groups(min_overlap: float = 0.75) -> list[dict]:
         """Cluster extracted tables by normalized non-annotation header similarity.
@@ -386,6 +414,7 @@ def build_namespace(corpus_db: str, child, init_msg: dict) -> dict:
         "source_number": source_number,
         "source_text_number": source_text_number,
         "calculate": calculate,
+        "scale_10": scale_10,
         "aggregate": aggregate,
         "calculate_financial": calculate_financial,
         "calculation": calculation,

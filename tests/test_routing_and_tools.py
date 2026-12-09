@@ -105,6 +105,59 @@ async def test_docdb_exposes_shell_helpers_and_unified_final(sample_corpus):
         assert calc.final["verification"]["check"] == "source_bound_calculation"
 
 
+_CALC_SETUP = (
+    "a = source_number('t_acme_001', 1, 'amount')\n"
+    "b = source_number('t_acme_001', 2, 'amount')\n"
+    "s = calculate('sum', [a['id'], b['id']])\n"
+    "r = calculate('divide', [a['id'], s['id']])\n"      # 100 / 350 = 0.2857...
+)
+
+
+async def test_unified_final_renders_the_sentence_given_with_a_calculation(sample_corpus):
+    """Seen live: FINAL(calc=..., template=...) returned the bare number, so a
+    yes/no question was answered "1.5671" and marked wrong."""
+    async with SandboxedRepl() as repl:
+        await repl.start(mode="docdb", corpus_db=str(sample_corpus))
+        setup = await repl.exec_cell(_CALC_SETUP + "print(r['value'])")
+        assert setup.ok, setup.error
+        raw = setup.stdout.strip()
+        assert raw.startswith("0.2857")             # so rounding below has work to do
+
+        res = await repl.exec_cell(
+            "FINAL(calc=r['id'], template='No. The ratio is {value}, below one.', decimals=2)")
+        assert res.ok, res.error
+        assert res.final["value"] == "No. The ratio is 0.29, below one."
+        report = res.final["verification"]
+        assert report["check"] == "source_bound_calculations" and report["passed"] is True
+        assert report["calculation_answers"]["value"]["value"] == raw
+
+        # An answer and quotes passed alongside the template are redundant, not an error.
+        both = await repl.exec_cell(
+            "FINAL(answer='No. The ratio is 0.29.', quotes=['Alpha'], calc=r['id'], "
+            "template='No. The ratio is {value}.', decimals=2)")
+        assert both.ok, both.error
+        assert both.final["value"] == "No. The ratio is 0.29."
+
+        rounded = await repl.exec_cell("FINAL(calc=r['id'], decimals=1)")
+        assert rounded.ok, rounded.error
+        assert rounded.final["value"] == "0.3"
+
+
+@pytest.mark.parametrize("call,message", [
+    ("FINAL('No. The ratio is below one.', calc=r['id'])", "does not accept answer text"),
+    ("FINAL(answer='No.', quotes=['Alpha'], calc=r['id'])", "does not accept answer text"),
+    ("FINAL(calc=r['id'], calcs={'value': r['id']}, template='{value}')", "not both"),
+    ("FINAL(calc=r['id'], template='Ratio for FY2022 is {value}.')", "numeric answer literals"),
+    ("FINAL('Ada Lovelace', quotes=['Signed by Ada Lovelace'], decimals=2)", "require calc="),
+])
+async def test_unified_final_refuses_wording_it_would_otherwise_discard(sample_corpus, call, message):
+    async with SandboxedRepl() as repl:
+        await repl.start(mode="docdb", corpus_db=str(sample_corpus))
+        res = await repl.exec_cell(_CALC_SETUP + call)
+        assert not res.ok and res.final is None
+        assert message in res.error
+
+
 async def test_unified_final_classification_and_batch_classifications(sample_corpus):
     async def mock_batch(req):
         replies = []

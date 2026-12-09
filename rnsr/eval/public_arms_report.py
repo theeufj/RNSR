@@ -77,7 +77,8 @@ def trajectory_signals(tdir: Path, qids: set[str]) -> dict:
     return out
 
 
-def build(run_dir: Path, benchmark: str, systems: list[str], *, rejudged: bool = False) -> dict:
+def build(run_dir: Path, benchmark: str, systems: list[str], *, rejudged: bool = False,
+          adjudication: Path | None = None) -> dict:
     name = "results.rejudged.jsonl" if rejudged else "results.jsonl"
     results = {s: load_results(run_dir / f"{benchmark}-{s}" / name) for s in systems}
     # Repeats: <benchmark>-<system>-r2, -r3, ... answer the same items again.
@@ -178,6 +179,32 @@ def build(run_dir: Path, benchmark: str, systems: list[str], *, rejudged: bool =
         L.append(f"| {LABELS.get(s, s)} | {a['verified_citation']} / {n} | {a['replayable_numeric']} / {a['numeric']} | "
                  f"{tiers.get('high', 0)}/{tiers.get('medium', 0)}/{tiers.get('low', 0)} | {a['root_calls']} | {a['sub_calls']} | {a['cells']} | {a['cells_sql']} | "
                  f"{a['cells_calc']} | {a['embed_batches']} | {a['claim_reviews']} | {a['review_halts']} | {a['certificate_nudges']} |")
+    adjudicated = None
+    if adjudication is not None and adjudication.exists():
+        adj_data = json.loads(adjudication.read_text(encoding="utf-8"))
+        adj_entries = adj_data.get("entries") or {}
+        excluded = {q for q, e in adj_entries.items() if e.get("exclude_from_clean_subset") and q in common}
+        clean_qids = sorted(common - excluded)
+        clean_n = len(clean_qids)
+        clean_totals: dict[str, dict] = {}
+        for s in systems:
+            k = sum(1 for q in clean_qids if results[s][q]["correct"])
+            clean_totals[s] = {"correct": k, "n": clean_n, "ci95": list(wilson(k, clean_n))}
+        adjudicated = {
+            "version": adj_data.get("version"),
+            "excluded_qids": sorted(excluded),
+            "categories": dict(Counter(adj_entries[q].get("category", "unknown") for q in excluded)),
+            "totals": clean_totals,
+        }
+        L += ["", "## Adjudicated clean subset (excluding disputed/unstated-convention golds)", "",
+              f"Excludes {len(excluded)} question(s) from `{adjudication.name}` ({adjudicated['categories']}); "
+              f"raw full-set totals above remain the primary benchmark score.", "",
+              "| System | Clean correct | Clean accuracy (95% CI) |", "|---|---|---|"]
+        for s in systems:
+            ct = clean_totals[s]
+            L.append(f"| {LABELS.get(s, s)} | {ct['correct']} / {clean_n} | "
+                     f"{ct['correct'] / clean_n:.1%} ({ct['ci95'][0]:.0%}–{ct['ci95'][1]:.0%}) |" if clean_n
+                     else f"| {LABELS.get(s, s)} | – | – |")
     L += ["", "## Misses (X = scored wrong)", "", "| qid | class | gold | " + " | ".join(systems) + " |", "|---|---|---|" + "---|" * len(systems)]
     for m in misses:
         L.append(f"| `{m['qid']}` | {m['class']} | {str(m['gold'])[:40]} | " + " | ".join("X" if m["answers"][s]["miss"] else "" for s in systems) + " |")
@@ -190,6 +217,8 @@ def build(run_dir: Path, benchmark: str, systems: list[str], *, rejudged: bool =
     (run_dir / f"{benchmark}-report.md").write_text("\n".join(L) + "\n", encoding="utf-8")
     summary = {"benchmark": benchmark, "systems": systems, "n": n, "totals": totals, "pairwise": pairwise,
                "by_class": {c: dict(by_class[c]) for c in classes}, "audit": audit, "misses": misses}
+    if adjudicated is not None:
+        summary["adjudicated"] = adjudicated
     (run_dir / f"{benchmark}-summary.json").write_text(json.dumps(summary, indent=1, ensure_ascii=False))
     return summary
 
@@ -200,9 +229,10 @@ def main(argv=None) -> None:
     ap.add_argument("--benchmark", required=True)
     ap.add_argument("--systems", default="stuffing,rlm-classic,dci,dci-raw,docdb")
     ap.add_argument("--rejudged", action="store_true", help="read results.rejudged.jsonl (see rnsr.eval.rejudge)")
+    ap.add_argument("--adjudication", type=Path, default=None, help="adjudication JSON for clean-subset table")
     args = ap.parse_args(argv)
     systems = [s.strip() for s in args.systems.split(",") if s.strip()]
-    s = build(args.run_dir, args.benchmark, systems, rejudged=args.rejudged)
+    s = build(args.run_dir, args.benchmark, systems, rejudged=args.rejudged, adjudication=args.adjudication)
     for sys_ in systems:
         t = s["totals"][sys_]
         print(f"{LABELS.get(sys_, sys_):34} {t['correct']}/{t['n']}  ${t['spend_usd']:.2f}")

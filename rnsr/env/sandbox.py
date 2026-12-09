@@ -423,6 +423,7 @@ class SandboxedRepl:
             'financial': (self._calculations.calculate_financial, {'metric', 'inputs', 'convention'}),
             'render': (self._calculations.resolve_finals, {'template', 'results', 'decimals'}),
             'compute': (self._calculations.calculate, {'operation', 'operand_ids'}),
+            'scale_10': (self._calculations.scale_10, {'operand_id', 'power'}),
             'aggregate': (self._calculations.aggregate,
                           {'operation', 'rows', 'selection', 'selection_sql', 'column', 'text_spans'}),
             'get': (self._calculations.get, {'record_id'}),

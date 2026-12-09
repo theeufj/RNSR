@@ -1,6 +1,6 @@
 {
- "version": "financebench-overlay-2026-10-23",
- "note": "Accepted equivalents for golds whose stated form disagrees with the dataset's own justification/evidence. Original golds are untouched; rows accepted here are reported as scored_by=gold_overlay and every table shows accuracy with and without them. Golds that are wrong by their own definition (e.g. financebench_id_10420, whose justification names net income attributable to AES while the arms used consolidated net income; financebench_id_00283, whose justification reads the question as the remaining 10% of a $700M cost) are NOT overlaid and stay misses.",
+ "version": "financebench-overlay-2026-12-09",
+ "note": "Accepted equivalents for golds whose stated form disagrees with the dataset's own justification/evidence solely by unit/rounding or sign convention. Original golds are untouched; rows accepted here are reported as scored_by=gold_overlay and every table shows accuracy with and without them. Golds that depend on an unstated metric convention or are wrong by their own definition (e.g. financebench_id_10420, financebench_id_00283, financebench_id_02419, and the unstated quick-ratio/working-capital convention disputes) are NOT overlaid; they stay misses and are documented separately in financebench_adjudication.json.",
  "entries": {
   "financebench_id_04672": {
    "accepted": ["$8,738 million", "8,738", "$8.738 billion", "$8.74 billion"],
@@ -15,6 +15,21 @@
   "financebench_id_00585": {
    "magnitudes": [["0.6", "0.62"], ["14.7", "14.76", "14.8"]],
    "reason": "Gold states 0.62% (FY2022) and -14.76% (FY2021) using tax/(pre-tax loss); the filing's own effective tax rate table shows (0.6)% and 14.8%, the opposite sign convention for the same quantities. An answer giving both magnitudes for both years is the gold's claim.",
+   "source": "justification"
+  },
+  "financebench_id_04854": {
+   "accepted": ["$3,215.4 million", "3215.4", "$3215.40"],
+   "reason": "Gold '$3215.00' is FY2020 Free Cash Flow ($3,676.2M operating cash flow minus $460.8M capex = $3,215.4M) rounded to the nearest integer million; the justification names those two exact cash-flow lines.",
+   "source": "justification"
+  },
+  "financebench_id_04171": {
+   "accepted": ["$302.6 million", "302.6", "302.578", "$302.58 million"],
+   "reason": "Gold '$303.00' is the balance-sheet line 'Accounts payable' of $302,578 thousand ($302.578 million) rounded to the nearest integer million; the justification says the value was directly extracted from that line.",
+   "source": "justification"
+  },
+  "financebench_id_05718": {
+   "accepted": ["$0.389 billion", "0.389", "$0.39 billion"],
+   "reason": "Gold '$0.40' is the cash-flow line 'Dividends paid' of $389 million ($0.389 billion) rounded to one decimal billion; the justification says the value was directly extracted from that line.",
    "source": "justification"
   }
  }

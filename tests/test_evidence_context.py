@@ -255,3 +255,37 @@ def test_grep_keeps_distinct_short_sections_in_same_offset_bucket(tmp_path):
         assert '200' in hits[0]['text']
         assert hits[0]['query_scope']['year_alignment'] == 'match'
         assert len(hits) == 2
+
+
+def test_source_context_exposes_table_header_and_earlier_page_headings(tmp_path):
+    """A table row far below the header keeps its unit/column header and
+    earlier same-page segment heading, without leaking following headings."""
+    filler_rows = '\n'.join(f'Line item {i} | {i * 10} | {i * 8}' for i in range(1, 18))
+
+    def parse(path):
+        return ParsedDocument(
+            doc_id='filing', source_path=str(path), sha256='d' * 64, n_pages=1, parser='test',
+            elements=[
+                Element('heading', 'Consumer Segment', 1, heading_level=1),
+                Element('text', 'Segment commentary.', 1),
+                Element('heading', 'Operating Revenues (in thousands)', 1, heading_level=1),
+                Element('table', f'Category | 2022 | 2021\n{filler_rows}\nTotal Revenues | 900 | 800', 1),
+                Element('heading', 'Enterprise Segment 2023', 1, heading_level=1),
+                Element('text', 'Following section.', 1),
+            ],
+            tables=[],
+        )
+
+    path = tmp_path / 'headers.db'
+    ingest([tmp_path / 'filing.pdf'], path, parse=parse)
+    with sqlite3.connect(path) as conn:
+        doc = LazyDoc(conn)
+        full = doc['filing']
+        pos = full.index('Total Revenues | 900 | 800')
+        ctx = SourceContext(conn, doc)('filing', char_start=pos, char_end=pos + 26)
+        assert ctx['heading_paths'] == ['Operating Revenues (in thousands)']
+        assert ctx['page_headings'] == ['Consumer Segment', 'Operating Revenues (in thousands)']
+        assert 'Enterprise Segment 2023' not in str(ctx['page_headings'])
+        assert 'Category | 2022 | 2021' in ctx['table_header']
+        assert 'Enterprise Segment 2023' not in ctx['text']
+

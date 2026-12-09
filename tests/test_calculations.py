@@ -419,3 +419,36 @@ def test_final_calc_presents_bounded_precision(registry):
     assert value == '0.4' and report['answer'] == '0.4' and report['calculation']['value'] == ratio['value']
     third = registry.calculate('divide', [a['id'], registry.source_number('t_report_001', 3, 'amount')['id']])  # 100/10
     assert registry.resolve_final(third['id'], present(third['value']))[0] == third['value']
+
+
+def test_scale_10_converts_units_without_arbitrary_literals(registry):
+    from decimal import Decimal
+
+    a = fact(registry, 1)  # 100
+    millions = registry.scale_10(a['id'], -3)
+    assert millions['operation'] == 'scale_10' and millions['power'] == -3 and millions['factor'] == '0.001'
+    assert Decimal(millions['value']) == Decimal('0.1')
+    thousands = registry.scale_10(millions['id'], 3)
+    assert Decimal(thousands['value']) == Decimal('100')
+    val, rep = registry.resolve_final(millions['id'], millions['value'])
+    assert Decimal(val) == Decimal('0.1') and rep['passed']
+    for bad_power in (0, True, False, 1.5, -13, 13, '3'):
+        with pytest.raises(ValueError, match='scale_10 power'):
+            registry.scale_10(a['id'], bad_power)
+
+
+async def test_scale_10_and_source_ids_in_templates_work_in_sandbox(arithmetic_corpus):
+    async with SandboxedRepl() as sandbox:
+        await sandbox.start(mode='docdb', corpus_db=str(arithmetic_corpus))
+        cell = await sandbox.exec_cell("""
+a = source_number('t_report_001', 1, 'amount')
+b = source_number('t_report_001', 2, 'amount')
+scaled = scale_10(a['id'], -3)
+FINAL(calcs={'scaled': scaled['id'], 'raw': a['id'], 'other': b['id']},
+      template='Scaled is {scaled} million from {raw} thousand (vs {other} thousand).', decimals=2)
+""")
+        assert cell.ok, cell.error
+        assert cell.final['value'] == 'Scaled is 0.10 million from 100.00 thousand (vs 250.00 thousand).'
+        records = {r['id']: r for r in cell.final['verification']['records']}
+        assert any(r.get('operation') == 'scale_10' and r.get('power') == -3 for r in records.values())
+

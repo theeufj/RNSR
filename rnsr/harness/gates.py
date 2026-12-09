@@ -28,12 +28,33 @@ _DERIVATION_CHECKS = {
 }
 
 
+_NON_QUANTITY_SPANS = re.compile(
+    r"\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|"
+    r"jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
+    r"\.?\s+\d{1,2}(?:st|nd|rd|th)?(?:,\s*(?:19|20)\d{2})?\b"
+    r"|\b\d{1,2}(?:st|nd|rd|th)?\s+"
+    r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|"
+    r"jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
+    r"(?:\s+(?:19|20)\d{2})?\b"
+    r"|\b(?:fy\s*'?\d{2,4}|q[1-4](?:\s*'?\d{2,4})?)\b"
+    r"|\b(?:10-[kq]|8-k|20-f|6-k|s-1|form\s+\d+[a-z-]*)\b"
+    r"|\b(?:note|item|part|section|schedule|exhibit|table)\s+\d+[a-z]?\b",
+    re.IGNORECASE,
+)
+_DOUBLE_NEG_POLARITY = re.compile(
+    r"\b(?:decreased|declined|dropped|fell|reduced)\s+by\s+-\s*\d",
+    re.IGNORECASE,
+)
+
+
 def _headline_number(answer: str) -> str | None:
     """Digits of the first quantity in an answer's opening sentence, skipping
-    bare years ('FY2016', 'in 2022') and zero (an absence claim)."""
+    bare years ('FY2016', 'in 2022'), calendar dates ('Jan 28, 2023'), quarters,
+    filing/section references ('10-K', 'Note 2'), and zero (an absence claim)."""
     head = re.split(r"(?<=[.;:])\s+(?=[A-Z])", answer.strip(), maxsplit=1)[0][:240]
+    cleaned = _NON_QUANTITY_SPANS.sub(" ", head)
     plain = None
-    for m in _FIRST_NUMBER.finditer(head):
+    for m in _FIRST_NUMBER.finditer(cleaned):
         num = m.group("num")
         strong = bool(m.group("cur") or m.group("pct") or "." in num or "," in num)
         if not strong and re.fullmatch(r"(19|20)\d\d", num):
@@ -45,6 +66,31 @@ def _headline_number(answer: str) -> str | None:
             return digits
         plain = plain or digits
     return plain
+
+
+def answer_form_gap(final: dict, qids: list[str] | None) -> str | None:
+    """Reject unambiguous answer-format defects before spending a review call:
+    a raw pipe-delimited table row dumped as the entire answer, or a
+    double-negative polarity phrase ('decreased by -3.0')."""
+    value = final.get("value")
+    items = ([(q, (value or {}).get(q)) for q in qids] if qids else [(None, value)])
+    for qid, ans in items:
+        if not isinstance(ans, str):
+            continue
+        text = ans.strip()
+        label = f"field '{qid}'" if qid else "answer"
+        if "\n" not in text and text.count(" | ") >= 2:
+            return (
+                f"{label} is a raw pipe-delimited table row ('{text[:80]}'); state the "
+                "requested value cleanly in prose with its unit and scale (use scale_10 "
+                "if converting thousands/millions/billions)."
+            )
+        if _DOUBLE_NEG_POLARITY.search(text):
+            return (
+                f"{label} uses a double-negative sign ('decreased/fell by -X'); write "
+                "'changed by -X' or 'decreased by X' without repeating the minus sign."
+            )
+    return None
 
 
 def derived_without_certificate(final: dict, qids: list[str] | None) -> list[str]:
@@ -114,6 +160,7 @@ class LoopState:
     rungs_used: list[int] = field(default_factory=list)
     damped: bool = False
     completeness_checked: bool = False
+    form_checked: bool = False
     negatives_audited: bool = False
     budget_warned: bool = False
     certificate_nudged: bool = False
@@ -191,9 +238,13 @@ async def evaluate_final_gates(
     fname = "FINAL_BATCH" if batch_qids else "FINAL"
     review_questions = batch_questions or [(query_id, question)]
 
-    # Gate 1: Completeness + mechanical negative-answer audit
+    # Gate 1: Answer form + completeness + mechanical negative-answer audit
     gap = None
-    if not state.completeness_checked:
+    if env.mode == "docdb" and not state.form_checked:
+        gap = answer_form_gap(cell.final, batch_qids)
+        if gap is not None:
+            state.form_checked = True
+    if gap is None and not state.completeness_checked:
         state.completeness_checked = True
         if batch_qids:
             gap = batch_gap(cell.final, batch_qids)

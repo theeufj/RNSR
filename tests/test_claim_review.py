@@ -32,13 +32,46 @@ def final(answer="42", **kwargs):
     return {"value": answer, "verification": verified(**kwargs)}
 
 
-def reply(verdict="supported", fid="f0", refs=None, reason="The source supports the claim."):
-    return {"field_id": fid, "verdict": verdict,
-            "evidence_ids": [f"{fid}q0m0"] if refs is None else refs, "reason": reason}
+def reply(verdict="supported", fid="f0", refs=None, reason="The source supports the claim.",
+          checks=None):
+    row = {"field_id": fid, "verdict": verdict,
+           "evidence_ids": [f"{fid}q0m0"] if refs is None else refs, "reason": reason}
+    if checks is not None:
+        row["requirement_checks"] = [
+            {"requirement_id": cid, "status": "met",
+             "evidence_ids": row["evidence_ids"], "reason": "Verified from source."}
+            for cid in checks
+        ]
+    return row
+
+
+class _AutoCheckClient(MockLLM):
+    """Fill requirement_checks for supported mock rows that didn't hardcode them."""
+    def __init__(self, rows: list[dict]):
+        super().__init__()
+        self._rows = rows
+
+    def _resolve(self, prompt: str) -> str:
+        fields = {f["field_id"]: f for f in json.loads(prompt)["fields"]}
+        out = []
+        for row in self._rows:
+            item = dict(row)
+            field = fields.get(item.get("field_id"))
+            if (field and item.get("verdict") == "supported"
+                    and "requirement_checks" not in item
+                    and field.get("requirements", {}).get("checks")):
+                item["requirement_checks"] = [
+                    {"requirement_id": c["requirement_id"], "status": "met",
+                     "evidence_ids": list(item.get("evidence_ids") or []),
+                     "reason": "Verified from source."}
+                    for c in field["requirements"]["checks"]
+                ]
+            out.append(item)
+        return json.dumps({"reviews": out})
 
 
 def client(*rows):
-    return MockLLM(default=json.dumps({"reviews": list(rows or [reply()])}))
+    return _AutoCheckClient(list(rows or [reply()]))
 
 
 async def run_review(value=None, *, question="What was revenue in 2020?", sub=None,
@@ -152,7 +185,7 @@ def test_saved_fenced_provider_replies_preserve_strict_verdicts(saved):
     "```json\n{}\n```", " \n```json\r\n{}\r\n```\n ",
 ])
 async def test_whole_json_fence_accepted_once_through_review(wrapper):
-    sub = MockLLM(default=wrapper.format(json.dumps({"reviews": [reply()]})))
+    sub = MockLLM(default=wrapper.format(json.dumps({"reviews": [reply(checks=["requested_period_scope"])]})))
     result = await run_review(sub=sub)
     assert result["status"] == "completed" and len(sub.calls) == 1
     assert result["fields"][0]["verdict"] == "supported"
@@ -356,7 +389,7 @@ async def test_integration_rejects_wrong_period_then_accepts_supported_repair(tm
     sandbox = stub_sandbox(monkeypatch, wrong, repaired)
     sub = MockLLM().script("COMPLETE", json.dumps({"reviews": [reply(
         "insufficient", reason="This evidence is from fiscal 2020, not requested 2024.")]}),
-        json.dumps({"reviews": [reply()]}))
+        json.dumps({"reviews": [reply(checks=["requested_period_scope"])]}))
     r = runner(sub)
     result = await r.run("What was revenue in 2024?", EnvSpec(mode="docdb"), run_dir=tmp_path)
     assert result.answer == "48" and result.status == "final"
@@ -497,7 +530,7 @@ async def test_independent_adjudication_can_clear_false_veto_without_reference_a
     class Adjudicator(MockLLM):
         def _resolve(self, prompt):
             field = json.loads(prompt)["fields"][0]
-            row = reply()
+            row = reply(checks=[c["requirement_id"] for c in field["requirements"]["checks"]])
             row["objection_resolution"] = {
                 "objection_id": field["prior_objection"]["objection_id"], "resolved": True,
                 "evidence_ids": ["f0q0m0"],
@@ -550,7 +583,7 @@ async def test_governor_queue_wait_is_not_the_active_review_timeout(monkeypatch)
     async def queued(*args, **kwargs):
         seen.append(kwargs["timeout_s"])
         await asyncio.sleep(0.03)  # provider admission queue precedes active timeout
-        return LLMResponse(json.dumps({"reviews": [reply()]}), "sub", Usage(1, 1, 0))
+        return LLMResponse(json.dumps({"reviews": [reply(checks=["requested_period_scope"])]}), "sub", Usage(1, 1, 0))
 
     decision = await gate_check(claim_review.ReviewGate(), sub=SimpleNamespace(
         provider="mock", complete_with_timeout=queued))

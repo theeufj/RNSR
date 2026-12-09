@@ -217,12 +217,83 @@ class SourceContext:
             first_page = next(p for p in self._checked(pages) if p[1] <= start < p[2])
             text = text[start - first_page[1]:end - first_page[1]]
         actual_page = next(p[0] for p in self._checked(pages) if p[1] <= char_start < p[2])
+        page_row = next(p for p in self._checked(pages) if p[0] == actual_page)
+        page_start, page_end = page_row[1], page_row[2]
+        page_headings = list(dict.fromkeys(
+            s['heading_path'] for s in self._checked(sections)
+            if s['heading_path'] and s['char_start'] <= char_start and s['char_end'] > page_start
+        ))
+        table_header = self._table_header(doc_id, actual_page, page_start, page_end,
+                                          char_start, char_end, lower, text)
         if self._check is not None:
             self._check()
-        return {'doc_id': doc_id, 'source_path': source, 'page': actual_page,
-                'char_start': char_start, 'char_end': char_end,
-                'heading_paths': heading_paths, 'sections': relevant,
-                'text': text, 'text_char_start': start, 'text_char_end': start + len(text)}
+        result = {'doc_id': doc_id, 'source_path': source, 'page': actual_page,
+                  'char_start': char_start, 'char_end': char_end,
+                  'heading_paths': heading_paths, 'sections': relevant,
+                  'text': text, 'text_char_start': start, 'text_char_end': start + len(text)}
+        if page_headings and page_headings != heading_paths:
+            result['page_headings'] = page_headings
+        if table_header:
+            result['table_header'] = table_header
+        return result
+
+    def _table_header(self, doc_id: str, page: int, page_start: int, page_end: int,
+                      char_start: int, char_end: int, lower: int, snippet: str) -> str | None:
+        """Capture a table's column/unit header lines on the same page within the
+        same section when the surrounding snippet starts below them."""
+        sec_start = max(lower, page_start)
+        if char_start <= sec_start:
+            return None
+        if self._doc is not None:
+            page_text = self._doc[doc_id][page_start:page_end]
+        else:
+            row = self.conn.execute(
+                "SELECT text FROM doc_text WHERE doc_id=? AND page=?", (doc_id, page)
+            ).fetchone()
+            page_text = row[0] if row else ""
+        if not page_text:
+            return None
+        sec_rel = max(0, sec_start - page_start)
+        rel_start = max(sec_rel, min(len(page_text), char_start - page_start))
+        rel_end = max(rel_start, min(len(page_text), char_end - page_start))
+        line_end = page_text.find('\n', rel_end)
+        if line_end < 0:
+            line_end = len(page_text)
+        lines = page_text[sec_rel:line_end].splitlines()
+        if not lines:
+            return None
+        # Only activate when the matched line (or its immediate predecessor) is a table row.
+        match_line_idx = len(page_text[sec_rel:rel_start].splitlines()) - 1
+        match_line_idx = max(0, min(match_line_idx, len(lines) - 1))
+        if '|' not in lines[match_line_idx] and not (
+            match_line_idx > 0 and '|' in lines[match_line_idx - 1]
+        ):
+            return None
+        # Walk upward to the top pipe-delimited line of this table block.
+        top_idx = match_line_idx
+        while top_idx > 0 and '|' in lines[top_idx - 1]:
+            top_idx -= 1
+        header_lines: list[str] = []
+        # Include up to 2 short preceding title/unit lines (never long prose paragraphs).
+        probe = top_idx - 1
+        prefix: list[str] = []
+        while probe >= 0 and len(prefix) < 2:
+            candidate = lines[probe].strip()
+            if not candidate:
+                probe -= 1
+                continue
+            if len(candidate) > 200:
+                break
+            prefix.append(candidate)
+            probe -= 1
+        header_lines.extend(reversed(prefix))
+        if top_idx < match_line_idx:
+            header_lines.append(lines[top_idx].strip())
+        # Filter out lines already wholly visible in the snippet to avoid noise.
+        missing = [ln for ln in header_lines if ln and ln not in snippet]
+        if not missing:
+            return None
+        return "\n".join(header_lines)[:600]
 
     def _table(self, table: str, rowid: int | None, max_chars: int) -> dict:
         meta = self.conn.execute(

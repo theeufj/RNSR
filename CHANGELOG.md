@@ -66,6 +66,48 @@
   `rejudge_summary.json` (`judge_unavailable`, `accuracy_judged`, per-judge
   `failed_calls`/`undetermined_rows`), warned about on the command line and
   flagged in the cross-system report as making the totals lower bounds.
+- Fixed: `FINAL(calc=...)` discarded any wording passed with it. The unified
+  call returned the bare certified number and ignored `answer=`, `template=`
+  and `decimals=`, while the prompt told the model to add `template=` and
+  `decimals=` for rounding and units. On the 9 December FinanceBench DocDB
+  run (`runs/public-dec`) all 33 single-calculation answers lost their
+  sentence; yes/no and judgement questions were answered "1.5671" or
+  "-1561" (3 of 11 such answers scored right, three of the misses were right
+  in October). Now `FINAL(calc=id, template=..., decimals=...)` renders the
+  template in the parent like `FINAL_CALCS`; `FINAL(calc=id, decimals=n)`
+  rounds; answer text without a template, `calc=` with `calcs=`, and
+  `template=`/`decimals=` without a certificate raise instead of being
+  dropped. The prompt carries one worked example.
+- Verification scope, unit scaling, and FinanceBench adjudication:
+  - `SourceContext` (`rnsr/env/evidence.py`) now attaches `table_header` (top
+    column/unit header lines of the enclosing table within the same section)
+    and earlier same-page `page_headings` (e.g. a segment title above a
+    subsection heading), forwarded into `claim_review` evidence so the
+    reviewer can check column period, unit banner, and consolidated vs
+    segment scope.
+  - `extract_requirements` (`rnsr/harness/claim_requirements.py`, v3) no
+    longer gates `requested_period_scope` behind contract/direction rubrics;
+    it emits `requested_period_scope`, `requested_unit_and_scale`, and
+    `requested_comparison_coverage` on general questions, enforced by
+    `claim_review` (`claim-support-v5`); raised lexical `MAX_QUOTES_PER_FIELD`
+    and `claim_review` quote limit from 3 to 6 so multi-segment comparisons
+    can cite every compared alternative.
+  - Added exact power-of-10 unit scaling `scale_10(id, power)`
+    (`rnsr/env/calculations.py`, `sandbox.py`, `tools.py`, `claim_review.py`)
+    so thousands/millions/billions conversions are parent-certified without
+    arbitrary literal constants; `resolve_finals` now also accepts `src_`
+    records inside `calcs={...}` alongside derived results.
+  - `_headline_number` (`rnsr/harness/gates.py`) skips calendar dates,
+    quarters, and filing/note references so `certificate_nudge` stops firing
+    on non-numeric answers; `answer_form_gap` rejects raw pipe-delimited
+    table rows and double-negative polarity wording (`decreased by -X`)
+    before claim review.
+  - Narrow `financebench_overlay.json` updated (`2026-12-09`) with three
+    additional justification-backed rounding-in-gold equivalents (`04854`,
+    `04171`, `05718`); added `financebench_adjudication.json` auditing the 13
+    universal misses across all 12 reading runs and `--adjudication` in
+    `rnsr.eval.public_arms_report` (reporting clean-subset totals alongside
+    the primary raw totals).
 
 ### Prior October 2026 changes (included in 1.0.0rc1)
 

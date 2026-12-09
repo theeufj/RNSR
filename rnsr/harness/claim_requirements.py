@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 
-VERSION = "task-requirements-v2"
+VERSION = "task-requirements-v3"
 
 _PRICE = {
     "requirement_id": "actual_price_constraint",
@@ -153,15 +153,43 @@ def extract_requirements(
     years = list(dict.fromkeys(re.findall(r"\b(?:19|20)\d{2}\b|(?<=fy)(?:19|20)\d{2}\b", text)))
     quarter = bool(re.search(r"\bquarter\b|\bq[1-4]\b", text))
     fiscal = bool(re.search(r"\bfy\s*\d|\bfiscal\b", text))
-    if checks and years:
+    if years or quarter:
         checks.append({
             "requirement_id": "requested_period_scope",
             "requirement": (
-                "Establish the requested period from the evidence's actual headings/qualifications. "
-                "A publication date is not automatically the fiscal period. A quarter cannot stand "
-                "in for a full fiscal year, and a heading for one period cannot be attached to a "
-                "value or narrative from another. If fiscal/calendar labels differ, require an "
-                "explicit source-supported mapping; do not invent one."
+                "Establish the requested period from the evidence's actual table_header, column labels, "
+                "or headings. A publication date is not automatically the fiscal period. A quarter "
+                "cannot stand in for a full fiscal year, and a prior-year column or a heading for one "
+                "period cannot be attached to a value or narrative from another. If fiscal/calendar "
+                "labels differ, require an explicit source-supported mapping; do not invent one."
+            ),
+        })
+    if re.search(
+        r"\bin\s+(?:usd\s+|us\s+)?(?:thousands|millions|billions|dollars)\b|"
+        r"\b(?:per share|basis points|bps|percentage|percent)\b|%",
+        text,
+    ):
+        checks.append({
+            "requirement_id": "requested_unit_and_scale",
+            "requirement": (
+                "Verify the answer states its quantity in the unit and scale requested by the question "
+                "(not raw unscaled table units or a raw pipe-delimited table row). If a source table is "
+                "in thousands or millions, verify any scaling (such as scale_10) matches the table_header "
+                "unit banner and the requested unit."
+            ),
+        })
+    if (
+        re.search(r"\b(?:highest|lowest|largest|smallest|most|least|best|worst|top|bottom)\b", text)
+        and re.search(
+            r"\b(?:which|who|what|segment|region|category|product|division|company|perform|had the|was the|is the)\b",
+            text,
+        )
+    ):
+        checks.append({
+            "requirement_id": "requested_comparison_coverage",
+            "requirement": (
+                "For a comparative or superlative claim, verify that cited evidence covers the compared "
+                "alternatives in the requested scope, not only the single winning item."
             ),
         })
     return {

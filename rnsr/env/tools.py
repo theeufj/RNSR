@@ -44,6 +44,16 @@ def build_namespace(corpus_db: str, child, init_msg: dict) -> dict:
     from rnsr.env.lazydoc import LazyDoc
 
     doc = LazyDoc(conn)  # bounded memory at any corpus size
+    initial_generation = tuple(conn.execute(
+        "SELECT doc_id,sha256,content_sha256,ingested_at FROM documents ORDER BY doc_id"
+    ).fetchall())
+
+    def _check_generation() -> None:
+        current = tuple(conn.execute(
+            "SELECT doc_id,sha256,content_sha256,ingested_at FROM documents ORDER BY doc_id"
+        ).fetchall())
+        if current != initial_generation:
+            raise ValueError("source changed; restart the sandbox session")
 
     verifier = Verifier(doc)
     ladder = Ladder(
@@ -64,7 +74,7 @@ def build_namespace(corpus_db: str, child, init_msg: dict) -> dict:
         return result["result"]
 
     def semantic_classify(table, new_col, prompt, *, allowed_labels, where, expected_count,
-                          model="sub", votes=3, batch_size=None, force=False):
+                          model="sub", votes=1, batch_size=None, force=False):
         # DataFrame counts are commonly NumPy integers. Normalize before the
         # JSON RPC transport; accepting strings or floats would weaken scope checks.
         if (not isinstance(expected_count, Integral) or isinstance(expected_count, bool)
@@ -79,13 +89,18 @@ def build_namespace(corpus_db: str, child, init_msg: dict) -> dict:
             manifest.update(refreshed.manifest_dict())
         return result['result']
 
-    def classification_counts(table, column):
-        return child.rpc({'op': 'classification_counts', 'table': table, 'column': column})['result']
+    def classification_counts(table, column, *, annotation_version=None):
+        payload = {'op': 'classification_counts', 'table': table, 'column': column}
+        if annotation_version is not None:
+            payload['annotation_version'] = annotation_version
+        return child.rpc(payload)['result']
 
-    def FINAL_CLASSIFICATION(table, column, operation, labels=None):  # noqa: N802
+    def FINAL_CLASSIFICATION(table, column, operation, labels=None, *, annotation_version=None):  # noqa: N802
         from rnsr.env.final_answer import FinalAnswer
 
         arguments = {'table': table, 'column': column, 'operation': operation, 'labels': labels}
+        if annotation_version is not None:
+            arguments['annotation_version'] = annotation_version
         result = child.rpc({'op': 'classification_final', **arguments})['result']
         raise FinalAnswer(result['answer'], is_var=True,
                           verification={'check': 'classification_aggregate', **arguments,
@@ -118,10 +133,66 @@ def build_namespace(corpus_db: str, child, init_msg: dict) -> dict:
         except (json.JSONDecodeError, ValueError):
             return []
 
-    def FINAL(answer, quotes=None):  # noqa: N802
+    def ls(pattern: str | None = None) -> list[str]:
+        """Sorted document IDs in the corpus (optionally regex-filtered)."""
+        import re as _re
+
+        ids = sorted(doc.keys())
+        if pattern is None:
+            return ids
+        rx = _re.compile(pattern, _re.IGNORECASE)
+        return [d for d in ids if rx.search(d)]
+
+    def read(doc_id: str, start: int = 1, end: int | None = None) -> str:
+        """Numbered line range (1-based, inclusive) of one document."""
+        lines = doc[doc_id].splitlines()
+        stop = len(lines) if end is None else min(end, len(lines))
+        return "\n".join(f"{i}: {lines[i - 1]}" for i in range(max(1, start), stop + 1))
+
+    def grep(pattern: str, doc_id: str | None = None, *, max_hits: int = 50,
+             context: int = 0, ignore_case: bool = True) -> str:
+        """``rg -n``-style search across ``doc`` (or one ``doc_id``)."""
+        import re as _re
+
+        rx = _re.compile(pattern, _re.IGNORECASE if ignore_case else 0)
+        targets = [doc_id] if doc_id is not None else sorted(doc.keys())
+        out: list[str] = []
+        hits = 0
+        for did in targets:
+            lines = doc[did].splitlines()
+            for i, line in enumerate(lines):
+                if rx.search(line):
+                    hits += 1
+                    lo, hi = max(0, i - context), min(len(lines), i + context + 1)
+                    out.extend(f"{did}:{j + 1}: {lines[j]}" for j in range(lo, hi))
+                    if context:
+                        out.append("--")
+                    if hits >= max_hits:
+                        out.append(f"[grep] stopped at {max_hits} hits; narrow the pattern")
+                        return "\n".join(out)
+        return "\n".join(out) if out else "[grep] no matches"
+
+    def FINAL(answer=None, quotes=None, *, calc=None, calcs=None, template=None,
+              decimals=None, classification=None):  # noqa: N802
+        """Unified finalization: quoted text, source-bound calculation, or classification aggregate."""
+        if calc is not None:
+            return FINAL_CALC(calc)
+        if calcs is not None:
+            if not isinstance(template, str):
+                raise ValueError("FINAL(calcs=...) requires template=...")
+            return FINAL_CALCS(template, calcs, decimals=decimals)
+        if classification is not None:
+            if not isinstance(classification, dict):
+                raise ValueError("FINAL(classification=...) requires a dict with table/column/operation")
+            return FINAL_CLASSIFICATION(
+                classification["table"], classification["column"], classification["operation"],
+                classification.get("labels"),
+                annotation_version=classification.get("annotation_version"),
+            )
         from rnsr.env.final_answer import FinalAnswer
         from rnsr.env.finalize import validate_final
 
+        _check_generation()
         report = validate_final(answer, quotes, verifier)
         raise FinalAnswer(answer, is_var=False, verification=report)
 
@@ -130,16 +201,12 @@ def build_namespace(corpus_db: str, child, init_msg: dict) -> dict:
         from rnsr.env.final_answer import FinalAnswer
         from rnsr.env.finalize import validate_final
 
+        _check_generation()
         report = validate_final(value, quotes, verifier)
         raise FinalAnswer(value, is_var=True, verification=report)
 
-    def FINAL_BATCH(answers, quotes=None, calcs=None):  # noqa: N802
-        """calcs binds fields to parent certificates; the parent resolves them
-        again and renders the field's answer itself. Per field either a result
-        id (answer = the certified value) or {'id': rid, 'template': 'text with
-        {value}', 'decimals': 2} / {'results': {name: rid, ...}, 'template':
-        ..., 'decimals': ...} (answer = template rendered by the parent; literal
-        text may not contain numerals). Other fields need quotes."""
+    def FINAL_BATCH(answers, quotes=None, calcs=None, classifications=None):  # noqa: N802
+        """Unified batch finalization with quotes, calculation certificates, and classification aggregates."""
         from rnsr.env.final_answer import FinalAnswer
         from rnsr.env.finalize import validate_final
 
@@ -157,8 +224,15 @@ def build_namespace(corpus_db: str, child, init_msg: dict) -> dict:
                                   or set(calcs) - set(answers)):
             raise ValueError("FINAL_BATCH calcs must map question ids (present in answers) to a result id "
                              "or {'id'|'results', 'template', 'decimals'}")
+        if classifications is not None and (
+                not isinstance(classifications, dict) or not isinstance(answers, dict)
+                or set(classifications) - set(answers)
+                or set(classifications) & set(calcs or ())):
+            raise ValueError("FINAL_BATCH classifications must map disjoint question ids present in answers")
         try:
-            quoted = {q: a for q, a in answers.items() if q not in (calcs or {})}
+            _check_generation()
+            certified_qids = set(calcs or ()) | set(classifications or ())
+            quoted = {q: a for q, a in answers.items() if q not in certified_qids}
             reports = validate_final(quoted, {q: v for q, v in (quotes or {}).items() if q in quoted},
                                      verifier, batch=True) if quoted else {}
             for qid, spec in (calcs or {}).items():
@@ -168,6 +242,21 @@ def build_namespace(corpus_db: str, child, init_msg: dict) -> dict:
                     results = spec.get('results') if 'results' in spec else {'value': spec.get('id')}
                     reports[qid] = {'check': 'source_bound_calculations', 'template': spec['template'],
                                     'results': results, 'decimals': spec.get('decimals')}
+            for qid, spec in (classifications or {}).items():
+                if not isinstance(spec, dict):
+                    raise ValueError("classification entry must be a dict")
+                args = {k: spec[k] for k in ('table', 'column', 'operation') if k in spec}
+                if 'labels' in spec:
+                    args['labels'] = spec['labels']
+                if spec.get('annotation_version') is not None:
+                    args['annotation_version'] = spec['annotation_version']
+                res = child.rpc({'op': 'classification_final', **args})['result']
+                answers = dict(answers)
+                answers[qid] = res['answer']
+                reports[qid] = {
+                    'check': 'classification_aggregate', **args,
+                    'annotation_version': res['verification']['classification']['annotation_version'],
+                }
         except ValueError as exc:
             raise ValueError(f"FINAL_BATCH rejected: {exc}") from exc
         raise FinalAnswer(dict(answers), is_var=True, verification=reports)
@@ -183,15 +272,63 @@ def build_namespace(corpus_db: str, child, init_msg: dict) -> dict:
         return child.rpc({'op': 'calculation', 'action': 'compute',
                           'operation': operation, 'operand_ids': operand_ids})['result']
 
-    def aggregate(operation, rows=None, *, selection=None, selection_sql=None, column=None):
+    def table_groups(min_overlap: float = 0.75) -> list[dict]:
+        """Cluster extracted tables by normalized non-annotation header similarity.
+
+        Lets the controller discover multi-layout table families (e.g. invoices
+        across several vendor formats) in one call instead of scanning hundreds
+        of manifest_tables entries manually.
+        """
+        groups: list[dict] = []
+        for entry in manifest.get("tables", []):
+            cols = sorted({
+                c["name"].lower() for c in entry.get("schema", [])
+                if not c.get("annotation") and not str(c.get("name", "")).endswith("__raw")
+            })
+            col_set = set(cols)
+            placed = False
+            for grp in groups:
+                gset = grp["_col_set"]
+                union = col_set | gset
+                overlap = (len(col_set & gset) / len(union)) if union else 1.0
+                if overlap >= min_overlap:
+                    grp["tables"].append(entry["table_name"])
+                    grp["total_rows"] += int(entry.get("n_rows") or 0)
+                    grp["_col_set"] = gset | col_set
+                    placed = True
+                    break
+            if not placed:
+                groups.append({
+                    "columns": cols,
+                    "tables": [entry["table_name"]],
+                    "total_rows": int(entry.get("n_rows") or 0),
+                    "_col_set": set(cols),
+                })
+        groups.sort(key=lambda g: (-len(g["tables"]), -g["total_rows"]))
+        return [
+            {
+                "group_id": f"g{idx}",
+                "columns": sorted(g["_col_set"]),
+                "n_tables": len(g["tables"]),
+                "total_rows": g["total_rows"],
+                "tables": g["tables"],
+            }
+            for idx, g in enumerate(groups, 1)
+        ]
+
+    def aggregate(operation, rows=None, *, selection=None, selection_sql=None, column=None,
+                  text_spans=None):
         """One parent certificate for sum/count/mean/min/max over an exact set of
-        source rows; no operand cap. Either pass rows ((table, rowid, column)
-        triples; selection = your description) or selection_sql, a SELECT
-        returning (table_name, rowid[, column]) that the PARENT executes, so the
-        predicate itself is certified."""
+        source rows and/or prose spans; no operand cap. Pass ``selection_sql``
+        (returning (table_name, rowid[, column]), (doc_id, char_start, char_end),
+        or 4-column ('cell'|'text', ...)) and optionally ``text_spans`` for
+        documents without extracted tables."""
+        norm_spans = (None if text_spans is None
+                      else [list(s) if isinstance(s, tuple) else s for s in text_spans])
         return child.rpc({'op': 'calculation', 'action': 'aggregate', 'operation': operation,
                           'rows': None if rows is None else [list(r) if isinstance(r, tuple) else r for r in rows],
-                          'selection': selection, 'selection_sql': selection_sql, 'column': column})['result']
+                          'selection': selection, 'selection_sql': selection_sql, 'column': column,
+                          'text_spans': norm_spans})['result']
 
     def source_text_number(doc_id, char_start, char_end, *, unit_span=None, period_span=None):
         return child.rpc({'op': 'calculation', 'action': 'source_text', 'doc_id': doc_id,
@@ -230,6 +367,9 @@ def build_namespace(corpus_db: str, child, init_msg: dict) -> dict:
     return {
         "db": conn,
         "doc": doc,
+        "ls": ls,
+        "grep": grep,
+        "read": read,
         "manifest": manifest,
         "semantic_annotate": semantic_annotate,
         "semantic_classify": semantic_classify,
@@ -239,6 +379,7 @@ def build_namespace(corpus_db: str, child, init_msg: dict) -> dict:
         "verify": verifier.verify,
         "source_context": doc.context,
         "schema_map": schema_map,
+        "table_groups": table_groups,
         "FINAL_VAR": FINAL_VAR,
         "FINAL": FINAL,  # overrides the unverified classic-mode FINAL
         "FINAL_BATCH": FINAL_BATCH,  # ditto, with per-field quote checks

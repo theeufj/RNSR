@@ -12,7 +12,8 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
-DEFAULT_ADDONS = ("financial",)
+DEFAULT_ADDONS: tuple[str, ...] = ()
+DEFAULT_REVIEW_RUBRICS: tuple[str, ...] = ()
 
 
 @dataclass
@@ -22,6 +23,7 @@ class Playbook:
     date_format: str = ""
     unit_conventions: dict = field(default_factory=dict)
     addons: list[str] = field(default_factory=lambda: list(DEFAULT_ADDONS))
+    review_rubrics: list[str] = field(default_factory=lambda: list(DEFAULT_REVIEW_RUBRICS))
     extra_rules: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
@@ -31,6 +33,7 @@ class Playbook:
             "date_format": self.date_format,
             "unit_conventions": self.unit_conventions,
             "addons": self.addons,
+            "review_rubrics": self.review_rubrics,
             "extra_rules": self.extra_rules,
         }
 
@@ -69,6 +72,7 @@ def load_playbook(path: str | Path | None) -> Playbook | None:
         date_format=data.get("date_format") or "",
         unit_conventions=dict(data.get("unit_conventions") or {}),
         addons=list(data.get("addons", list(DEFAULT_ADDONS))),
+        review_rubrics=list(data.get("review_rubrics", list(DEFAULT_REVIEW_RUBRICS))),
         extra_rules=list(data.get("extra_rules") or []),
     )
 

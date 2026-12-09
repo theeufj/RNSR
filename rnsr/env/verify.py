@@ -61,16 +61,19 @@ def _normalize_needle(quote: str, check=None) -> str:
 
 class Verifier:
     _CACHE_CAP = 64   # normalized docs are ~2x source size; bound the memory
+    _LIGATURE_PARTS = ("ff", "fi", "fl", "st")
 
     def __init__(self, doc):
         self._doc = doc  # any Mapping[str, str], incl. LazyDoc
         self._cache: dict[str, _NormalizedDoc] = {}
-        # A disk-backed session index bounds RAM while retaining normalization
-        # work beyond the small offset cache. No corpus artifact writes.
+        # A disk-backed session index bounds RAM when full fallback scanning
+        # is needed (tiny/non-FTS corpora or symbol-only quotes).
         self._index = sqlite3.connect("")
         self._index.execute("CREATE TABLE normalized (doc_id TEXT PRIMARY KEY, text TEXT)")
         self._indexed = False
         self._deadline: float | None = None
+        self._conn: sqlite3.Connection | None = getattr(doc, "_conn", None)
+        self._fts_ready: bool | None = None
 
     def set_deadline(self, deadline: float | None) -> None:
         self._deadline = deadline
@@ -84,6 +87,60 @@ class Verifier:
 
     def close(self) -> None:
         self._index.close()
+
+    def _has_fts(self) -> bool:
+        if self._fts_ready is not None:
+            return self._fts_ready
+        if self._conn is None:
+            self._fts_ready = False
+            return False
+        try:
+            has_table = bool(self._conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE name = 'fts_chunks'"
+            ).fetchone())
+            has_rows = has_table and bool(
+                self._conn.execute("SELECT 1 FROM chunks LIMIT 1").fetchone()
+            )
+            self._fts_ready = has_rows
+        except sqlite3.Error:
+            self._fts_ready = False
+        return self._fts_ready
+
+    def _fts_candidates(self, needle: str) -> tuple[list[str] | None, bool]:
+        """Return (candidate doc_ids, exhaustive) using fts_chunks when possible.
+
+        Interior whitespace-delimited pure ASCII words are guaranteed to exist
+        as complete tokens in any matching document (barring NFKC ligature
+        decompositions), avoiding an O(corpus) Python normalization scan on every
+        query.
+        """
+        if not self._has_fts() or self._conn is None:
+            return None, False
+        parts = needle.split()
+        # Interior words cannot be partial word prefixes/suffixes.
+        interior = [w for w in parts[1:-1] if re.fullmatch(r"[a-z0-9]{3,}", w)]
+        # Also allow all tokens as non-exhaustive recall candidates if interior is empty.
+        tokens = interior or [w for w in re.findall(r"[a-z0-9]{3,}", needle)]
+        if not tokens:
+            return None, False
+        picked = sorted(dict.fromkeys(tokens), key=len, reverse=True)[:4]
+        fts_query = " AND ".join(f'"{t}"' for t in picked)
+        try:
+            rows = self._conn.execute(
+                "SELECT DISTINCT c.doc_id FROM fts_chunks f "
+                "JOIN chunks c ON c.chunk_id = f.rowid "
+                "WHERE fts_chunks MATCH ? ORDER BY c.doc_id LIMIT 64",
+                (fts_query,),
+            ).fetchall()
+        except sqlite3.Error:
+            return None, False
+        doc_ids = [r[0] for r in rows]
+        exhaustive = (
+            bool(interior)
+            and len(doc_ids) < 64
+            and all(not any(lig in t for lig in self._LIGATURE_PARTS) for t in picked)
+        )
+        return doc_ids, exhaustive
 
     def _ensure_index(self) -> None:
         if not self._indexed:
@@ -105,6 +162,20 @@ class Verifier:
             self._cache[doc_id] = _NormalizedDoc(self._doc[doc_id], self._check_deadline)
         return self._cache[doc_id]
 
+    def _scan_doc(self, source_id: str, needle: str, matches: list[dict]) -> None:
+        normalized = self._norm_doc(source_id)
+        offset = normalized.text.find(needle)
+        while offset >= 0 and len(matches) < 9:
+            self._check_deadline()
+            start = normalized.offsets[offset]
+            end = normalized.offsets[offset + len(needle) - 1] + 1
+            hit = {'doc_id': source_id, 'char_start': start, 'char_end': end}
+            context = getattr(self._doc, 'context', None)
+            if context is not None:
+                hit['source_context'] = context(source_id, char_start=start, char_end=end)
+            matches.append(hit)
+            offset = normalized.text.find(needle, offset + 1)
+
     def verify(self, answer: str, quotes: list[str], *, doc_id: str | None = None) -> dict:
         """Check lexical occurrence, optionally restricted to one source document.
 
@@ -118,30 +189,29 @@ class Verifier:
         for quote in quotes:
             self._check_deadline()
             needle = _normalize_needle(str(quote), self._check_deadline)
-            matches = []
+            matches: list[dict] = []
             if needle:
-                self._ensure_index()
-                sql = 'SELECT doc_id FROM normalized WHERE instr(text, ?) > 0'
-                params = [needle]
                 if doc_id is not None:
-                    sql += ' AND doc_id=?'
-                    params.append(doc_id)
-                rows = self._index.execute(sql + ' ORDER BY doc_id LIMIT 9', params)
-                for row in rows:
-                    source_id = row[0]
-                    normalized = self._norm_doc(source_id)
-                    offset = normalized.text.find(needle)
-                    while offset >= 0 and len(matches) < 9:
-                        start = normalized.offsets[offset]
-                        end = normalized.offsets[offset + len(needle) - 1] + 1
-                        hit = {'doc_id': source_id, 'char_start': start, 'char_end': end}
-                        context = getattr(self._doc, 'context', None)
-                        if context is not None:
-                            hit['source_context'] = context(source_id, char_start=start, char_end=end)
-                        matches.append(hit)
-                        offset = normalized.text.find(needle, offset + 1)
-                    if len(matches) >= 9:
-                        break
+                    if doc_id in self._doc:
+                        self._scan_doc(doc_id, needle, matches)
+                else:
+                    candidates, exhaustive = self._fts_candidates(needle)
+                    if candidates is not None:
+                        for source_id in candidates:
+                            self._scan_doc(source_id, needle, matches)
+                            if len(matches) >= 9:
+                                break
+                    if not matches and not exhaustive:
+                        self._ensure_index()
+                        rows = self._index.execute(
+                            'SELECT doc_id FROM normalized WHERE instr(text, ?) > 0 '
+                            'ORDER BY doc_id LIMIT 9',
+                            [needle],
+                        )
+                        for row in rows:
+                            self._scan_doc(row[0], needle, matches)
+                            if len(matches) >= 9:
+                                break
             self._check_deadline()
             results.append({'quote': str(quote), 'matched': bool(matches),
                             **(matches[0] if matches else {}),

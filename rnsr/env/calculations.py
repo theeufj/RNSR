@@ -28,6 +28,7 @@ MAX_RECORDS = 0
 MAX_OPERANDS = 0
 MAX_SOURCES = 0
 MAX_ROW_CHARS = 20_000
+MAX_SELECTION_SQL_CHARS = 32_000
 PRECISION = 50
 AGGREGATE_QUOTE_SAMPLE = 3        # quotes forwarded per aggregate; the certificate carries every row
 MAX_FINAL_QUOTES = 32             # the reviewer's evidence limit for calculation proofs
@@ -66,7 +67,8 @@ def present(value: str) -> str:
     trailing zeros dropped. The record keeps the full-precision value; a
     50-digit quotient is evidence, not an answer (seen live on FinanceBench)."""
     number = Decimal(value)
-    if number.as_tuple().exponent >= -PRESENT_DECIMALS:
+    exp = number.as_tuple().exponent
+    if isinstance(exp, int) and exp >= -PRESENT_DECIMALS:
         return value                      # already a presentable rendering
     with localcontext() as ctx:
         ctx.prec = PRECISION
@@ -186,6 +188,7 @@ class CalculationRegistry:
         if row is None:
             raise ValueError("calculation source row does not exist")
         values = dict(zip((c[0] for c in cur.description), row, strict=True))
+        rendered: str | None
         if numeric or col.type in {'INTEGER', 'REAL', 'NUMERIC'}:
             rendered = _render(_decimal(values[column]))
         else:
@@ -321,13 +324,41 @@ class CalculationRegistry:
     # --- aggregate certificate ----------------------------------------------
 
     def _row_fact(self, row, *, numeric: bool = True) -> dict:
-        if isinstance(row, (list, tuple)) and len(row) == 3:
-            row = {'table': row[0], 'rowid': row[1], 'column': row[2]}
+        if isinstance(row, (list, tuple)):
+            if len(row) == 4 and row[0] == 'cell':
+                row = {'table': row[1], 'rowid': row[2], 'column': row[3]}
+            elif len(row) == 4 and row[0] == 'text':
+                row = {'doc_id': row[1], 'char_start': row[2], 'char_end': row[3]}
+            elif len(row) == 3 and isinstance(row[1], int) and isinstance(row[2], int) and not isinstance(row[1], bool) and not isinstance(row[2], bool):
+                row = {'doc_id': row[0], 'char_start': row[1], 'char_end': row[2]}
+            elif len(row) == 3:
+                row = {'table': row[0], 'rowid': row[1], 'column': row[2]}
+        if isinstance(row, dict) and set(row) == {'doc_id', 'char_start', 'char_end'}:
+            if numeric:
+                cell = self._read_text_number(row['doc_id'], row['char_start'], row['char_end'])
+            else:
+                span = self._span(row['doc_id'], row['char_start'], row['char_end'])
+                generation = self._generation_by_id.get(row['doc_id'])
+                if generation is None:
+                    raise ValueError('source text document is not registered')
+                context = self._context(doc_id=row['doc_id'], char_start=row['char_start'],
+                                        char_end=row['char_end'])
+                cell = {'value': span['text'], 'raw_value': span['text'], 'quote': span['text'],
+                        'source': {'kind': 'text', 'doc_id': row['doc_id'],
+                                   'char_start': row['char_start'], 'char_end': row['char_end'],
+                                   'page': context['page'], 'source_span_id': span['source_span_id'],
+                                   'generation_sha256': _digest(generation)}}
+            src = cell['source']
+            return {'kind': 'text', 'table': None, 'rowid': None, 'column': None,
+                    'doc_id': src['doc_id'], 'page': src['page'],
+                    'char_start': src['char_start'], 'char_end': src['char_end'],
+                    'source_span_id': src['source_span_id'], 'generation_sha256': src['generation_sha256'],
+                    'value': cell['value'], 'raw_value': cell['raw_value'], 'quote': cell['quote']}
         if not isinstance(row, dict) or set(row) != {'table', 'rowid', 'column'}:
-            raise ValueError("aggregate rows are {table, rowid, column} triples")
+            raise ValueError("aggregate rows are {table, rowid, column} or {doc_id, char_start, char_end}")
         cell = self._read_cell(row['table'], row['rowid'], row['column'], numeric=numeric)
         src = cell['source']
-        return {'table': src['table'], 'rowid': src['rowid'], 'column': src['column'],
+        return {'kind': 'cell', 'table': src['table'], 'rowid': src['rowid'], 'column': src['column'],
                 'doc_id': src['doc_id'], 'page': src['page'],
                 'char_start': src['char_start'], 'char_end': src['char_end'],
                 'source_span_id': src['source_span_id'], 'generation_sha256': src['generation_sha256'],
@@ -335,13 +366,24 @@ class CalculationRegistry:
 
     @staticmethod
     def _rows_digest(rows) -> str:
-        return _digest([(r['table'], r['rowid'], r['column'], r['value']) for r in rows])
+        return _digest([
+            ('text', r['doc_id'], r['char_start'], r['char_end'], r['value'])
+            if r.get('kind') == 'text' or r.get('table') is None
+            else ('cell', r['table'], r['rowid'], r['column'], r['value'])
+            for r in rows
+        ])
 
     def _validate_rows(self, record: dict) -> None:
         numeric = record.get('operation') != 'count'
-        current = [self._row_fact({'table': r['table'], 'rowid': r['rowid'], 'column': r['column']},
-                                  numeric=numeric)
-                   for r in record['rows']]
+        current = [
+            self._row_fact(
+                {'doc_id': r['doc_id'], 'char_start': r['char_start'], 'char_end': r['char_end']}
+                if r.get('kind') == 'text' or r.get('table') is None
+                else {'table': r['table'], 'rowid': r['rowid'], 'column': r['column']},
+                numeric=numeric,
+            )
+            for r in record['rows']
+        ]
         if self._rows_digest(current) != record['rows_digest'] or any(
                 c['quote'] != r['quote'] or c['source_span_id'] != r['source_span_id']
                 for c, r in zip(current, record['rows'], strict=True)):
@@ -349,56 +391,88 @@ class CalculationRegistry:
 
     def _select_rows(self, selection_sql: str, column: str | None) -> list[dict]:
         """Run the controller's selection SQL on the parent's read-only snapshot
-        and return (table, rowid, column) triples. The predicate becomes part
-        of the certificate: the reviewer judges the SQL, not a paraphrase."""
-        if not isinstance(selection_sql, str) or len(selection_sql) > 8000:
-            raise ValueError("selection_sql must be a string of at most 8000 characters")
+        and return cell or text-span selectors. Supports:
+        - (table_name, rowid) with column=...
+        - (table_name, rowid, column) for table cells
+        - (doc_id, char_start, char_end) for prose spans
+        - ('cell', table_name, rowid, column) or ('text', doc_id, char_start, char_end)
+          for mixed table+prose UNION ALL selections."""
+        if not isinstance(selection_sql, str) or len(selection_sql) > MAX_SELECTION_SQL_CHARS:
+            raise ValueError(f"selection_sql must be a string of at most {MAX_SELECTION_SQL_CHARS} characters")
         head = selection_sql.lstrip().lower()
         if not (head.startswith("select") or head.startswith("with")) or ";" in selection_sql:
             raise ValueError("selection_sql must be a single SELECT statement")
         rows = []
         cur = self.conn.execute(selection_sql)
         width = len(cur.description or ())
-        if width not in (2, 3) or (width == 2 and not column):
-            raise ValueError("selection_sql must return (table_name, rowid) with column=..., or (table_name, rowid, column)")
+        if width not in (2, 3, 4) or (width == 2 and not column):
+            raise ValueError(
+                "selection_sql must return (table_name, rowid) with column=..., "
+                "(table_name, rowid, column), (doc_id, char_start, char_end), or "
+                "4-column ('cell'|'text', ...) mixed rows"
+            )
         for rec in cur:
             self._check_deadline()
-            rows.append({'table': rec[0], 'rowid': rec[1], 'column': rec[2] if width == 3 else column})
+            if width == 2:
+                rows.append({'table': rec[0], 'rowid': rec[1], 'column': column})
+            elif width == 3:
+                if (isinstance(rec[1], int) and not isinstance(rec[1], bool)
+                        and isinstance(rec[2], int) and not isinstance(rec[2], bool)):
+                    rows.append({'doc_id': rec[0], 'char_start': rec[1], 'char_end': rec[2]})
+                else:
+                    rows.append({'table': rec[0], 'rowid': rec[1], 'column': rec[2]})
+            else:
+                tag = rec[0]
+                if tag == 'cell':
+                    rows.append({'table': rec[1], 'rowid': rec[2], 'column': rec[3]})
+                elif tag == 'text':
+                    rows.append({'doc_id': rec[1], 'char_start': rec[2], 'char_end': rec[3]})
+                else:
+                    raise ValueError("4-column selection_sql must tag rows as 'cell' or 'text'")
         return rows
 
     def aggregate(self, operation: str, rows: list | None = None, *, selection: str | None = None,
-                  selection_sql: str | None = None, column: str | None = None) -> dict:
-        """One certificate for an operation over an exact set of source rows.
+                  selection_sql: str | None = None, column: str | None = None,
+                  text_spans: list | None = None) -> dict:
+        """One certificate for an operation over an exact set of source rows and/or prose spans.
 
-        Every row is re-read from the frozen tables with its canonical span, so
-        the certificate binds (operation, rows, values) and can be revalidated
-        at FINAL time. Rows come either from ``rows`` (triples chosen by the
-        controller; ``selection`` is its own description, recorded verbatim and
-        not verified) or from ``selection_sql``, which the parent executes on
-        its read-only snapshot so that the predicate itself is certified.
+        Every item is re-read from frozen tables or ``doc_text`` with its canonical
+        span, bound by digest, and revalidated at FINAL time. Table rows may come
+        from parent-executed ``selection_sql`` (which can also UNION ALL prose
+        spans via 4-column ``('cell'|'text', ...)`` rows) and optionally combine
+        with ``text_spans`` for documents without extracted tables.
         """
         self._check_deadline()
         self._check_generation()
         if not isinstance(operation, str) or operation not in AGGREGATE_OPERATIONS:
             raise ValueError("aggregate operation must be sum, count, mean, min or max")
+        selected_from_sql = False
         if selection_sql is not None:
             if rows:
                 raise ValueError("pass either rows or selection_sql, not both")
             rows = self._select_rows(selection_sql, column)
             selection = selection_sql
+            selected_from_sql = True
+        if text_spans is not None:
+            if not isinstance(text_spans, list):
+                raise ValueError("text_spans must be a list of {doc_id, char_start, char_end} spans")
+            rows = list(rows or []) + list(text_spans)
         if not isinstance(rows, list) or not rows:
             raise ValueError("aggregate requires a nonempty list of rows (or a selection_sql that matches rows)")
-        if selection is not None and (not isinstance(selection, str) or len(selection) > 8000):
-            raise ValueError("selection must be a string of at most 8000 characters")
+        if selection is not None and (not isinstance(selection, str) or len(selection) > MAX_SELECTION_SQL_CHARS):
+            raise ValueError(f"selection must be a string of at most {MAX_SELECTION_SQL_CHARS} characters")
         seen = set()
         facts = []
-        # A count is over rows, not values: any original column identifies the
-        # row (an invoice number, a consultant name), so a table without a
-        # numeric column can still be counted. The other operations need numbers.
+        # A count is over rows, not values: any original column or text span
+        # identifies one item. The other operations need numbers.
         counting = operation == 'count'
         for row in rows:
             fact = self._row_fact(row, numeric=not counting)
-            key = (fact['table'], fact['rowid'], fact['column'])
+            key = (
+                ('text', fact['doc_id'], fact['char_start'], fact['char_end'])
+                if fact['kind'] == 'text'
+                else ('cell', fact['table'], fact['rowid'], fact['column'])
+            )
             if key in seen:
                 raise ValueError(f"aggregate row repeated: {key}")
             seen.add(key)
@@ -420,23 +494,36 @@ class CalculationRegistry:
                      'min': lambda: min(values), 'max': lambda: max(values)}[operation]()
             rendered = _render(value)
         extremes = (_render(min(values)), _render(max(values))) if values and len(values) == len(facts) else (None, None)
-        tables = sorted({f['table'] for f in facts})
+        tables = sorted({f['table'] for f in facts if f['table'] is not None})
         documents = sorted({f['doc_id'] for f in facts})
-        columns = sorted({f['column'] for f in facts})
+        columns = sorted({f['column'] for f in facts if f['column'] is not None})
+        n_text_spans = sum(1 for f in facts if f['kind'] == 'text')
+        executed_by = (
+            'parent' if selected_from_sql and not text_spans
+            else 'mixed' if selected_from_sql and text_spans
+            else 'controller'
+        )
         return self._store({
             'kind': 'aggregate', 'value': rendered, 'operation': operation,
-            'n_rows': len(facts), 'rows': facts, 'rows_digest': self._rows_digest(facts),
+            'n_rows': len(facts), 'n_text_spans': n_text_spans,
+            'rows': facts, 'rows_digest': self._rows_digest(facts),
             'tables': tables, 'documents': documents, 'columns': columns,
             'min': extremes[0], 'max': extremes[1],
-            'rows_sample': [{k: f[k] for k in ('table', 'rowid', 'column', 'value')}
-                            for f in facts[:8]],
+            'rows_sample': [
+                ({k: f[k] for k in ('doc_id', 'char_start', 'char_end', 'value')}
+                 if f['kind'] == 'text'
+                 else {k: f[k] for k in ('table', 'rowid', 'column', 'value')})
+                for f in facts[:8]
+            ],
             'selection': selection,
-            'selection_executed_by': 'parent' if selection_sql is not None else 'controller',
+            'selection_executed_by': executed_by,
             'operand_ids': [], 'source_ids': [],
             'precision': PRECISION, 'rounding': 'ROUND_HALF_EVEN', 'unit': None, 'period': None,
-            'metadata_check': ('rows re-read from frozen tables and bound by digest; '
+            'metadata_check': ('rows re-read from frozen tables/text and bound by digest; '
                                + ('selection SQL executed by the parent on its read-only snapshot'
-                                  if selection_sql is not None else
+                                  if executed_by == 'parent' else
+                                  'table selection SQL executed by parent; prose spans supplied by controller'
+                                  if executed_by == 'mixed' else
                                   'selection is model-described and not verified'))}, 'agg_')
 
     def get(self, record_id: str) -> dict:

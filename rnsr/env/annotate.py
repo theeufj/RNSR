@@ -18,6 +18,7 @@ import time
 import uuid
 from datetime import UTC, datetime
 from numbers import Integral
+from typing import Any
 
 from rnsr.db import schema
 
@@ -40,7 +41,7 @@ def _allowed_labels(labels) -> tuple[str, ...] | None:
 
 def _audit_label(label: str) -> dict:
     """Bound free-form labels; classification labels fit without truncation."""
-    value = {"label": label[:_AUDIT_LABEL_CHARS]}
+    value: dict[str, object] = {"label": label[:_AUDIT_LABEL_CHARS]}
     if len(label) > _AUDIT_LABEL_CHARS:
         value.update(label_truncated=True, label_chars=len(label),
                      label_sha256=hashlib.sha256(label.encode()).hexdigest())
@@ -161,7 +162,7 @@ class Annotator:
         # A role such as "sub" is not a model identity. Without trusted role
         # resolution, reuse is safe only within this Annotator instance.
         self._unresolved_identity = uuid.uuid4().hex
-        self.usage = {"calls": 0, "prompts": 0}
+        self.usage: dict[str, Any] = {"calls": 0, "prompts": 0}
 
     def _model_identity(self, model: str) -> str:
         identity = self.model_identities.get(model)
@@ -174,8 +175,8 @@ class Annotator:
     def _ask(self, prompts: list[str], model: str) -> tuple[list[str], list[dict]]:
         if self.cancelled():
             raise RuntimeError("annotation cancelled")
-        self.usage["calls"] += 1
-        self.usage["prompts"] += len(prompts)
+        self.usage["calls"] = int(self.usage["calls"]) + 1
+        self.usage["prompts"] = int(self.usage["prompts"]) + len(prompts)
         response = self.rpc({"op": "llm_batch", "prompts": prompts, "model": model})
         replies = response["results"]
         if not isinstance(replies, list) or len(replies) != len(prompts):
@@ -439,7 +440,7 @@ class Annotator:
             "labels_sha256": _labels_digest([(r[0], values.get(r[0])) for r in rows]),
             "complete": not unresolved,
             "classification": ({"expected_count": _expected_count,
-                                "allowed_labels": list(allowed_labels),
+                                "allowed_labels": list(allowed_labels or ()),
                                 "where": where} if strict else None),
         }
         if self.cancelled():
@@ -507,7 +508,7 @@ class Annotator:
 
     def classify(self, table: str, new_col: str, prompt: str, *,
                  allowed_labels: list[str] | tuple[str, ...], where: str,
-                 expected_count: int, model: str = "sub", votes: int = 3,
+                 expected_count: int, model: str = "sub", votes: int = 1,
                  batch_size: int | None = None, force: bool = False) -> dict:
         """Classify an explicit instance universe under a closed vocabulary.
 
@@ -524,8 +525,9 @@ class Annotator:
                              where=where, _expected_count=expected_count, model=model,
                              votes=votes, batch_size=batch_size, force=force)
 
-    def classification_counts(self, table: str, column: str) -> dict:
-        """Count only the current, complete strict classification version."""
+    def classification_counts(self, table: str, column: str, *,
+                              annotation_version: str | None = None) -> dict:
+        """Count only the current (or pinned ``annotation_version``) complete strict classification."""
         # Proof, source rows and labels must all describe one SQLite snapshot.
         # A concurrent trusted annotator may otherwise replace the column
         # between the label-digest check and aggregation.
@@ -533,14 +535,18 @@ class Annotator:
         if own_snapshot:
             self.conn.execute("BEGIN")
         try:
-            return self._classification_counts(table, column)
+            return self._classification_counts(table, column, annotation_version=annotation_version)
         finally:
             if own_snapshot:
                 self.conn.rollback()
 
-    def _classification_counts(self, table: str, column: str) -> dict:
+    def _classification_counts(self, table: str, column: str, *,
+                               annotation_version: str | None = None) -> dict:
         if not isinstance(column, str) or not column:
             raise ValueError("classification column must be nonempty text")
+        if annotation_version is not None and (
+                not isinstance(annotation_version, str) or not annotation_version.strip()):
+            raise ValueError("annotation_version must be a nonempty string when supplied")
         column = next((r[1] for r in self.conn.execute(
             f"PRAGMA table_info({schema.quote_ident(table)})")
             if r[1].casefold() == column.casefold()), column)
@@ -550,6 +556,8 @@ class Annotator:
         if latest is None:
             raise ValueError("classification has no audited contract")
         state = json.loads(latest[1]).get("annotation_state", {})
+        if annotation_version is not None and state.get("annotation_version") != annotation_version:
+            raise ValueError("classification annotation changed or was superseded")
         contract = state.get("classification")
         if not contract or not state.get("complete"):
             raise ValueError("classification is unresolved or has no strict contract")

@@ -996,7 +996,7 @@ async def test_partial_batch_keeps_supported_fields_and_marks_only_the_stalled_o
     assert result.evidence["a"].claim_review_status == "supported"
     assert result.evidence["b"].claim_review_status == "unverified"
     assert result.evidence["b"].tier == "low"
-    assert result.evidence["a"].tier == "medium"   # the batch was pushed back; routed to review, not low
+    assert result.evidence["a"].tier == "high"     # supported cleanly; sibling stall does not cap it
 
 
 def test_review_breaker_settings_parse_from_env(monkeypatch, tmp_path):

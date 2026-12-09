@@ -24,6 +24,8 @@ jobs:
           pip install -e ".[eval,dev,service,secure]"
       - name: Ruff
         run: ruff check .
+      - name: Type check (core modules)
+        run: mypy
       - name: Tests (LLM-free; live tests excluded by default addopts)
         run: pytest --cov=rnsr -q
       - name: Search-semantics replay

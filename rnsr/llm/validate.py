@@ -82,11 +82,12 @@ async def check_models_live(router, roles=("root", "sub")) -> list[dict]:
 
 
 def _matches(model: str, available: set[str]) -> bool:
-    """Providers accept aliases and dated snapshots of one family, so an
-    exact miss is not proof of absence: 'claude-sonnet-4-5' may be served as
-    'claude-sonnet-4-5-20260101'."""
-    return any(name == model or name.startswith(model) or model.startswith(name)
-               for name in available)
+    """Match an exact ID or a dated/pinned snapshot of that model family.
+
+    Never match in reverse (``model.startswith(name)``): otherwise a typo such
+    as ``gpt-5.6-tera`` would pass whenever the provider lists ``gpt-5``.
+    """
+    return any(name == model or name.startswith(model + "-") for name in available)
 
 
 async def _list_models(client, provider: str) -> set[str] | None:

@@ -12,8 +12,8 @@ from rnsr.harness.budget import BudgetLedger
 from rnsr.llm.base import Usage
 
 
-def test_default_query_crosses_all_former_caps_and_keeps_finite_accounting(monkeypatch):
-    ledger = BudgetLedger.from_settings(Settings())
+def test_research_query_crosses_all_former_caps_and_keeps_finite_accounting(monkeypatch):
+    ledger = BudgetLedger.from_settings(Settings.research())
     started = ledger._t0
     monkeypatch.setattr("rnsr.harness.budget.time.monotonic", lambda: started + 7200)
     ledger.root_iters = 200

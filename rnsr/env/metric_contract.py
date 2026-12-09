@@ -46,7 +46,8 @@ class MetricContract:
             raise ValueError("metric contract nonpositive_numerator must be preserve or zero")
         if spec['nonpositive_numerator'] == 'zero' and formula != 'ebitdar_to_ebit_coverage':
             raise ValueError("zero-coverage convention requires the declared coverage bridge")
-        if not isinstance(sources, dict) or set(sources) != set(FORMULA_ROLES.get(formula, ())):
+        expected_roles = FORMULA_ROLES.get(formula, ()) if formula is not None else ()
+        if not isinstance(sources, dict) or set(sources) != set(expected_roles):
             raise ValueError("metric contract requires exactly the formula's source roles")
         for name in ("unit", "period"):
             if formula is not None or spec[name] is not None:

@@ -14,12 +14,42 @@ from rnsr.db.metadata import decode_table_schema
 from rnsr.db.schema import quote_ident
 
 
+def _quote_overlaps_table(conn: sqlite3.Connection, table: str, schema_json: str,
+                          page: int, covered_lines: set[str], check=None) -> bool:
+    """True when the quoted lines match a rendered row or header of ``table``."""
+    if not covered_lines:
+        return False
+    columns = [c for c in decode_table_schema(schema_json).columns if not c.annotation]
+    if not columns:
+        return False
+    header_line = " | ".join(c.name for c in columns).strip()
+    if header_line in covered_lines:
+        return True
+    cols_sql = ", ".join(quote_ident(c.raw_col or c.name) for c in columns)
+    try:
+        cur = conn.execute(
+            f"SELECT {cols_sql} FROM {quote_ident(table)} WHERE _page = ? LIMIT 500",
+            (page,),
+        )
+    except sqlite3.Error:
+        return False
+    for row in cur:
+        if check:
+            check()
+        rendered = " | ".join("" if v is None else str(v) for v in row).strip()
+        if rendered and rendered in covered_lines:
+            return True
+    return False
+
+
 def bind_table_evidence(conn: sqlite3.Connection, report: dict, *, batch: bool = False, check=None) -> dict:
     """Attach table quality from the parent's source snapshot, never child metadata.
 
-    Calculation and classification proofs bind an exact source table. Ordinary
-    quotes have canonical page spans, so include tables on those pages as
-    conservative candidates rather than asserting an exact table-row binding.
+    Calculation and classification proofs bind an exact source table. Quotes
+    whose covered lines match a rendered row of a table on that page are bound
+    as ``source``; prose quotes on the same page that do not overlap any table
+    row remain ``quoted_page_candidate`` so unchecked tables do not penalize
+    unrelated prose quotes.
     """
     if batch:
         return {qid: bind_table_evidence(conn, field, check=check)
@@ -31,8 +61,10 @@ def bind_table_evidence(conn: sqlite3.Connection, report: dict, *, batch: bool =
             check()
         row = conn.execute("SELECT table_name,status FROM manifest_tables WHERE table_name=?",
                            (table,)).fetchone()
-        tables[table] = {"table": table, "status": row[1] if row else "unknown",
-                         "binding": binding}
+        existing = tables.get(table)
+        if existing is None or (existing["binding"] != "source" and binding == "source"):
+            tables[table] = {"table": table, "status": row[1] if row else "unknown",
+                             "binding": binding}
 
     for record in report.get("records") or []:
         source = record.get("source") if isinstance(record, dict) else None
@@ -55,17 +87,33 @@ def bind_table_evidence(conn: sqlite3.Connection, report: dict, *, batch: bool =
             if not isinstance(start, int) or not isinstance(end, int):
                 continue
             pages = conn.execute(
-                "SELECT page FROM doc_text WHERE doc_id=? AND char_start<? AND char_end>?",
-                (match.get("doc_id"), end, start))
-            for (page,) in pages:
-                for table, status in conn.execute(
-                    "SELECT table_name,status FROM manifest_tables WHERE doc_id=? AND "
+                "SELECT page, char_start, text FROM doc_text WHERE doc_id=? AND char_start<? AND char_end>?",
+                (match.get("doc_id"), end, start)).fetchall()
+            for page, page_start, page_text in pages:
+                rel_start = max(0, start - page_start)
+                rel_end = min(len(page_text), end - page_start)
+                line_start = page_text.rfind("\n", 0, rel_start) + 1
+                line_end = page_text.find("\n", rel_end)
+                if line_end < 0:
+                    line_end = len(page_text)
+                covered_lines = {
+                    line.strip() for line in page_text[line_start:line_end].splitlines()
+                    if line.strip()
+                }
+                for table, status, schema_json in conn.execute(
+                    "SELECT table_name,status,schema_json FROM manifest_tables WHERE doc_id=? AND "
                     "(page_start IS NULL OR (page_start<=? AND coalesce(page_end,page_start)>=?))",
-                    (match.get("doc_id"), page, page)):
+                    (match.get("doc_id"), page, page)).fetchall():
                     if check:
                         check()
-                    tables.setdefault(table, {"table": table, "status": status,
-                                              "binding": "quoted_page_candidate"})
+                    binding = (
+                        "source"
+                        if _quote_overlaps_table(conn, table, schema_json, page, covered_lines, check=check)
+                        else "quoted_page_candidate"
+                    )
+                    existing = tables.get(table)
+                    if existing is None or (existing["binding"] != "source" and binding == "source"):
+                        tables[table] = {"table": table, "status": status, "binding": binding}
     return {**report, "source_tables": [tables[name] for name in sorted(tables)]}
 
 
@@ -109,7 +157,7 @@ class SourceContext:
             pages = list(self._checked(self.conn.execute(
                 "SELECT page,char_start,char_end FROM doc_text WHERE doc_id=? ORDER BY page",
                 (doc_id,))))
-            sections = []
+            sections: list[dict] = []
             for start, end, heading in self._checked(self.conn.execute(
                 "SELECT char_start,char_end,heading_path FROM chunks "
                     "WHERE doc_id=? ORDER BY char_start,chunk_id", (doc_id,))):
@@ -183,7 +231,7 @@ class SourceContext:
         if meta is None:
             raise KeyError(table)
         doc_id, title, page, page_end, schema_json = meta
-        locations = []
+        locations: list[dict] = []
         if rowid is not None:
             cur = self.conn.execute(f'SELECT * FROM {quote_ident(table)} WHERE rowid=?', (rowid,))
             row = cur.fetchone()

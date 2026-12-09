@@ -72,11 +72,10 @@ def prepare_corpus(corpus_dir: Path, work_dir: Path, settings: Settings, *,
             elif content_sha256(source) != rec.get("content_sha256"):
                 progress(f"replacing changed {source.name}")
                 replace_document(path, rec["doc_id"], source, config=settings,
-                                 transcriber=get_hooks()["transcriber"])
+                                 **get_hooks())
         if new_files:
             progress(f"appending {len(new_files)} new document(s)")
-            append(new_files, path, config=settings,
-                   transcriber=get_hooks()["transcriber"])
+            append(new_files, path, config=settings, **get_hooks())
     else:
         path.parent.mkdir(parents=True, exist_ok=True)
         if fast_ingest:

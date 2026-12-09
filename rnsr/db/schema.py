@@ -148,6 +148,7 @@ CELLS_DDL = (
         col_name   TEXT NOT NULL,
         text_value TEXT,
         num_value  REAL,
+        row_kind   TEXT NOT NULL DEFAULT 'data',
         UNIQUE (table_name, row_idx, col_name),
         FOREIGN KEY (table_name, doc_id) REFERENCES manifest_tables(table_name, doc_id)
             ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED
@@ -157,6 +158,7 @@ CELLS_DDL = (
     "WHERE num_value IS NOT NULL",
     "CREATE INDEX IF NOT EXISTS cells_table ON cells(table_name)",
     "CREATE INDEX IF NOT EXISTS cells_document ON cells(doc_id)",
+    "CREATE INDEX IF NOT EXISTS cells_row_kind ON cells(row_kind, table_name)",
 )
 
 # Default read mmap: the OS page cache serves DB pages, shared across every
@@ -166,7 +168,11 @@ DEFAULT_MMAP_BYTES = 256 << 20
 
 
 def ensure_cells_table(conn: sqlite3.Connection) -> None:
-    for stmt in CELLS_DDL:
+    conn.execute(CELLS_DDL[0])
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(cells)")}
+    if "row_kind" not in cols:
+        conn.execute("ALTER TABLE cells ADD COLUMN row_kind TEXT NOT NULL DEFAULT 'data'")
+    for stmt in CELLS_DDL[1:]:
         conn.execute(stmt)
 
 
@@ -176,6 +182,7 @@ def apply_read_pragmas(conn: sqlite3.Connection,
     import os
 
     conn.execute("PRAGMA foreign_keys=ON")
+    conn.execute("PRAGMA busy_timeout=30000")
     if mmap_bytes is None:
         raw = os.environ.get("RNSR_DB_MMAP_BYTES", "")
         mmap_bytes = int(raw) if raw.strip().isdigit() else DEFAULT_MMAP_BYTES

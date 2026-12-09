@@ -79,11 +79,32 @@ files before answering. Ordinary `open()` on files under `CORPUS_DIR` also \
 works. Delegate semantic reading of selected excerpts to llm_query/llm_map.
 """
 
+_LEAN = """\
+The corpus is preloaded with fast shell-style lookup helpers and parent-verified citations:
+- `ls(pattern=None)`: sorted document IDs (optionally regex-filtered).
+- `grep(pattern, doc_id=None, max_hits=50, context=0)`: case-insensitive regex search \
+over all documents (or one `doc_id`), returning `doc_id:line: text` rows.
+- `read(doc_id, start=1, end=None)`: numbered line range of one document.
+- `doc`: dict mapping doc_id -> full raw text; `search(query, k=10)` for FTS/SQL search; \
+`db` for read-only SQL if tables exist.
+- Submit with `FINAL(answer, quotes=["verbatim source quote"])` (1-3 short exact quotes \
+verified by the parent) or `FINAL_BATCH(answers, quotes=...)` for batches. State the \
+direct answer or verdict first in the form the question implies, then at most one short \
+sentence of context if needed.
+
+MANIFEST:
+{manifest}
+"""
+
 _DOCDB = """\
 The corpus is preloaded as a typed environment:
+- `ls(pattern=None)`, `grep(pattern, doc_id=None, max_hits=50, context=0)`, \
+`read(doc_id, start=1, end=None)`: fast shell-style document browsing over `doc`.
 - `db`: sqlite3 connection. Extracted document tables (schemas below) are \
-queryable with exact SQL. Source rows are immutable; you may add \
-annotation columns via the semantic_annotate tool.
+queryable with exact SQL (`cells` also indexes every table cell with `row_kind`). \
+Source rows are immutable; you may add annotation columns via `semantic_annotate`.
+- `table_groups(min_overlap=0.75)`: clusters extracted tables by normalized header \
+similarity so you can discover multi-layout table families in one call.
 - `doc`: dict mapping doc_id -> full raw document text (always available; \
 grep/slice it like any string).
 - `manifest`: dict describing everything — documents, per-table schemas, \
@@ -97,7 +118,11 @@ where='explicit instance predicate', expected_count=verified_instance_count, \
 votes=1, model='sub'). Label once: one pass over the rows with a precise \
 rubric is what a careful reader does, and the certified count over the \
 saved labels is parent-verified evidence (a classification_aggregate proof \
-needs no further review). Add votes=3 only if the single pass leaves \
+needs no further review). Write the rubric before you classify: one line \
+per label with its standard definition and one example, decided from the \
+most specific label to the most general, and name the general or catch-all \
+label (an "entity", "other", "description") as the last resort to be used \
+only when no specific label fits. Add votes=3 only if the single pass leaves \
 invalid or disputed rows; repeated votes cost a sub-call per vote and share \
 the same semantic mistakes. Count actual task instances first, excluding \
 headers and footers, and reconcile with the source's declared count when \
@@ -106,13 +131,13 @@ compared. An incomplete vote set, invalid category, tie, or wrong row count \
 cannot certify an aggregate. model='root' is available for a targeted \
 independent judgment, not automatic truth. \
 classification_counts(table,column) revalidates source/version/labels and \
-returns exact counts. FINAL_CLASSIFICATION(table,column,'count',[label]), \
-'compare',[left,right], or 'least'/'most' with no labels computes the final \
-answer in the parent, including ALL tied labels. It proves coverage and \
-arithmetic, not that individual classifications are semantically correct. \
-For a user/date subset, create a strict classification of that exact subset; \
-do not aggregate a different annotation scope. Legacy columns require a \
-fresh strict classification before their counts can be certified.
+returns exact counts. Submit via FINAL(classification={{'table': table, 'column': column, \
+'operation': 'count'|'compare'|'least'|'most', 'labels': ...}}) or \
+FINAL_CLASSIFICATION(table,column,operation,labels). \
+It proves coverage and arithmetic, not that individual classifications are \
+semantically correct. For a user/date subset, create a strict classification \
+of that exact subset; do not aggregate a different annotation scope. Legacy \
+columns require a fresh strict classification before their counts can be certified.
 - search(query, rung=None, k=10): tiered search — SQL-aware routing, \
 regex, BM25 full-text, sub-LM term expansion. Escalates automatically. \
 Every hit has keys: rung, kind ('sql'|'chunk'|'estimate'), text, page, \
@@ -129,98 +154,59 @@ heading is unavailable, read the original document rather than guessing.
 - verify(answer, quotes): exact string-match of supporting quotes against \
 source text; matching only proves the quote exists. Inspect its source_context \
 and multiple matches to confirm the evidence addresses the requested scope.
-- In this environment FINAL takes quotes: FINAL(answer, quotes=["..."]) — \
-1-3 short verbatim source quotes backing the answer, verified by code; a \
-FINAL with failing quotes is rejected back to you. Copy quote text exactly \
-from search hits or doc. Computed values (SQL aggregates, ratios) also \
-need source evidence: use FINAL_VAR(variable, quotes=["source excerpt"]).
+- Unified finalization: \
+FINAL(answer, quotes=["..."]) submits a quoted answer (1-3 short verbatim \
+source quotes verified by code; failing quotes are rejected). For derived \
+answers, pass calc=result_id (or FINAL_CALC), calcs={{'a': id1, ...}} with \
+template='...' and decimals=2 (or FINAL_CALCS), or classification={{...}} \
+(or FINAL_CLASSIFICATION). For batches, FINAL_BATCH(answers, quotes=..., \
+calcs=..., classifications=...) binds each field cleanly.
 - Source-bound arithmetic for derived numeric answers: \
 source_number(table, rowid, column) returns an original numeric cell's id, \
 value, raw value and exact source span. calculate(operation, operand_ids) \
 supports sum, mean, subtract, multiply, divide and percent (multiply by 100), \
 using only source or previous result ids. calculation(id) reads a record; \
-FINAL_CALC(result_id) returns its numeric value, independently checked in \
-the parent. Example: a=source_number(table, 1, 'amount'); \
+FINAL(calc=result_id) / FINAL_CALC(result_id) returns its numeric value, \
+independently checked in the parent. Example: a=source_number(table, 1, 'amount'); \
 b=source_number(table, 2, 'amount'); r=calculate('divide', [a['id'], b['id']]); \
-FINAL_CALC(r['id']). It requires uniquely located canonical source rows; \
+FINAL(calc=r['id']). It requires uniquely located canonical source rows; \
 units/periods are unknown unless supplied as unit_span/period_span dicts \
-with exact char_start/char_end in that source document. Those spans prove \
-text occurrence, not compatible units, periods, or the correct formula. \
-For prose inputs, source_text_number(doc_id,char_start,char_end,unit_span=..., \
-period_span=...) binds a single original numeric span; it cannot accept a \
-model-supplied number. Do not invent replacement operands. Derived numerical \
-claims require this parent calculation evidence, even when the arithmetic \
-looks simple. FINAL/FINAL_VAR are for directly supported textual answers; \
-they do not certify a calculation's source-to-result derivation.
+with exact char_start/char_end in that source document. For prose inputs, \
+source_text_number(doc_id,char_start,char_end,unit_span=...,period_span=...) \
+binds a single original numeric span; it cannot accept a model-supplied number. \
+Derived numerical claims require this parent calculation evidence.
 - Aggregates over many rows (totals, counts, averages across invoices, \
-transactions, line items): aggregate(operation, selection_sql=..., column=...) \
-issues ONE parent certificate over an exact set of source rows, with no cap \
-on how many. operation is sum, count, mean, min or max; sum/mean/min/max \
-need an original numeric column, count accepts any original column (an \
-invoice number, a name) since it counts rows. Rows must belong to registered \
-tables (manifest_tables), not `documents` or `cells` themselves; a document \
-with no extracted table cannot be a row here, so for a count across such \
-documents use source_number text spans plus calculate instead. selection_sql \
-is a SELECT returning (table_name, rowid) (then give column=) or (table_name, \
-rowid, column); the PARENT executes it on its read-only snapshot, so the \
-predicate itself is part of the certificate and the reviewer judges the SQL, \
-not your description. Build it over the source tables' own rowids, e.g. a \
-UNION ALL over the relevant tables, or a query on `cells`/`manifest_tables` \
-joined back to table rowids. Alternatively pass rows=[(table, rowid, column), \
-...] you selected yourself with selection='why'; that is weaker evidence \
-because the reviewer must take your word for the scope. The parent re-reads \
-every row from the frozen tables and binds the set by digest. Submit with \
-FINAL_CALC(agg['id']) for one answer, or in a batch with \
-FINAL_BATCH(answers, quotes=..., calcs={{qid: agg['id'], ...}}): the parent \
-resolves each calcs field itself and the field's answer becomes the \
-certified value; to add words or rounding use calcs={{qid: {{'id': agg['id'], \
-'template': 'Total ex GST ${{value}}', 'decimals': 2}}}} or {{'results': \
-{{'a': id1, 'b': id2}}, 'template': '{{a}} of which {{b}} unpaid'}} (template \
-text may not contain digits). A certificate certifies a number; for a label \
-answer (which project, which month) answer in text with quotes, and give the \
-supporting totals via a template if useful. Aggregate ids are \
-valid operands for calculate (e.g. invoices minus credit notes minus \
-remittances). Prefer this to summing in Python and quoting a few rows: a \
-Python total is an unverified claim and a reviewer sees at most three quotes; \
-a certificate is checkable evidence for any number of rows. Exclude \
-total/subtotal rows in your predicate; the certificate binds exactly the rows \
-it matches.
+transactions, line items): aggregate(operation, selection_sql=..., column=..., \
+text_spans=...) issues ONE parent certificate over any number of source rows \
+and/or prose spans. operation is sum, count, mean, min or max; sum/mean/min/max \
+need numeric cells/spans, count accepts any original column or text span. \
+selection_sql is a SELECT returning (table_name, rowid) (with column=), \
+(table_name, rowid, column), (doc_id, char_start, char_end), or 4-column \
+('cell'|'text', ...) UNION ALL rows executed by the PARENT. Use the `cells` \
+index with `WHERE row_kind = 'data'` to select cleanly across many tables in \
+one short SQL query, and pass `text_spans=[{{'doc_id': ..., 'char_start': ..., \
+'char_end': ...}}]` (or a 4-column UNION ALL) for documents without extracted \
+tables. Submit via FINAL(calc=agg['id']) or FINAL_BATCH(..., calcs={{qid: ...}}). \
+Aggregate ids are valid operands for calculate(). Exclude total/subtotal rows \
+in your predicate; the certificate binds exactly the rows it matches.
 - Numeric answers: state the number first, in the form the question implies \
 (percentages as 7.9%, ratios as 0.01, money with its unit and scale), then at \
-most one short sentence of formula or source. FINAL_CALC presents a certified \
+most one short sentence of formula or source. FINAL(calc=...) presents a certified \
 value to four decimal places; for rounding, percent signs or units use \
-FINAL_CALCS or a FINAL_BATCH calcs template with decimals=. A bare \
-50-digit quotient, or a paragraph that states the method before the number, \
-is a wrong answer to the reader even when the arithmetic is right.
-- FINAL_CALCS('The prior ratio was {{prior}} and the current ratio is {{current}}.', \
-{{'prior': prior_result_id, 'current': current_result_id}}, decimals=2) renders \
-multiple parent-owned calculations into an answer. The template cannot contain \
-numeric literals, attribute lookups or format expressions; use named placeholders. \
-Rounding is applied by the parent and raw values remain in the evidence. \
-Source units, periods, input roles and formulas accompany the answer for review.
+template= and decimals= (template text may not contain digits).
+- Judgement answers (is X improving, is this metric useful, does the filing \
+report Y): give the verdict first, in the question's own terms ("No. Gross \
+margin is not a meaningful metric for a card issuer because ..."), then the \
+reason in at most two sentences. A reader grading against a one-line \
+reference marks a hedged paragraph that buries the verdict as wrong even \
+when the reasoning is right.
 - calculate_financial(metric, inputs, convention=...) computes an explicit \
-financial definition using source/result IDs. Supported roles: working_capital \
-with total (current_assets,current_liabilities) or operating \
-(operating_current_assets,operating_current_liabilities); quick_ratio with \
-liquid_assets (cash,short_term_investments,receivables,current_liabilities) or \
-cash_receivables (cash,receivables,current_liabilities); gross_margin with \
-gross_profit_over_revenue (gross_profit,revenue); inventory_turnover with \
-year_end (cost_of_sales,ending_inventory) or average \
-(cost_of_sales,beginning_inventory,ending_inventory); effective_tax_rate with \
-tax_over_pretax_income (income_tax_expense,pretax_income). All underlying inputs \
-need source-bound unit and period spans. State the chosen convention; source \
-occurrence alone does not establish the correct economic definition.
+financial definition using source/result IDs (working_capital, quick_ratio, \
+gross_margin, inventory_turnover, effective_tax_rate; all underlying inputs \
+need source-bound unit and period spans).
 - If metric_contract is configured, it is a caller-declared source/formula \
-policy for this single numeric question. Inspect it, then use \
-r=calculate_metric(); FINAL_CALC(r['id']). Its exact sources and formula \
-are enforced by the parent; changing the displayed dict cannot change the \
-policy. A missing formula or unavailable required source means \
-FINAL('NOT_FOUND'). Other FINAL/FINAL_VAR answers and generic calculated \
-results are rejected in this mode. The caller's declared financial \
-convention is not itself proof that the source defines the requested metric. \
-The coverage bridge preserves its raw ratio unless the caller explicitly \
-sets nonpositive_numerator='zero'; that convention retains the raw numerator \
-and ratio in the proof and requires a positive denominator.
+policy for this single numeric question: use r=calculate_metric(); FINAL_CALC(r['id']) \
+(or FINAL('NOT_FOUND') if required sources are unavailable).
 - When manifest.duplicates is present, prefer the latest version of a \
 document and cite both the current and the superseded copies.
 
@@ -243,8 +229,9 @@ assets / revenue (a business is capital-intensive when this is high or \
 ROA is low, not merely when capex is large). Preserve negative computed \
 values. A zero-floor convention must be explicitly declared by the caller \
 or supported by the requested metric's definition, never invented afterward.
-- When the answer is a ratio or derived figure, your FINAL answer must \
-state the formula and the input line items used — not just the number.
+- When the answer is a ratio or derived figure, lead with the number in the \
+form the question implies, then state the formula and input line items in one \
+short sentence.
 - Units are what the document says they are: trust column headers (e.g. \
 "Amount ($)") and the __raw shadow columns. NEVER re-interpret \
 magnitudes (deciding values "must be cents", thousands, etc.) — if unsure, \
@@ -333,6 +320,11 @@ def render_system(mode: str, *, manifest: dict | None = None,
         parts.append(_CLASSIC)
     elif mode == "dci":
         parts.append(_DCI)
+    elif mode == "lean":
+        parts.append(_LEAN.format(
+            manifest=json.dumps(compact_manifest(manifest or {}), indent=1,
+                                default=str)[:12_000]
+        ))
     elif mode == "docdb":
         parts.append(_DOCDB.format(
             manifest=json.dumps(compact_manifest(manifest or {}), indent=1,
@@ -345,8 +337,6 @@ def render_system(mode: str, *, manifest: dict | None = None,
     if playbook is not None:
         addons = getattr(playbook, "addons", None)
         extra = playbook.prompt_block() if hasattr(playbook, "prompt_block") else ""
-    elif playbook is None and mode == "docdb":
-        addons = list(ADDONS)
     if addons:
         for name in addons:
             block = ADDONS.get(name)

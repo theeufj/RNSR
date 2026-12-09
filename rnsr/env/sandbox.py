@@ -25,7 +25,7 @@ import tempfile
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
 from rnsr.errors import PermanentProviderError, SandboxError
 
@@ -123,6 +123,8 @@ class SandboxedRepl:
                 from rnsr.env.lazydoc import LazyDoc
                 from rnsr.env.verify import Verifier
 
+                if not corpus_db:
+                    raise ValueError("docdb mode requires corpus_db")
                 corpus_db = str(Path(corpus_db).resolve())
                 self._corpus = CorpusDB(corpus_db, mode="ro")
                 validate_frozen(self._corpus.conn)
@@ -199,7 +201,7 @@ class SandboxedRepl:
                     if reply.get("kind") == "rpc":
                         rpc_count += 1
                         if (pause_provider_rpc_timeout
-                                and reply.get("op") in {"llm_batch", "annotate", "classify"}):
+                                and reply.get("op") in {"llm_batch", "annotate", "classify", "semantic_search"}):
                             remaining_local_s = deadline - time.monotonic()
                             if remaining_local_s <= 0:
                                 raise TimeoutError
@@ -234,17 +236,21 @@ class SandboxedRepl:
             raise SandboxError(f"sandbox died: {type(e).__name__}") from e
 
     async def _serve_rpc(self, request: dict, *, deadline: float | None = None) -> None:
-        handler = (self._annotate if request.get("op") in {"annotate", "classify", "classification_counts"}
-                   else self._classification if request.get("op") == "classification_final"
-                   else self._calculation if request.get("op") == "calculation"
-                   else self.rpc_handlers.get(request.get("op", "")))
-        if handler is None:
-            self._send({"error": f"no handler for rpc op {request.get('op')!r}"})
-            return
+        op = request.get("op", "")
         try:
-            if request.get('op') in {'calculation', 'classification_final'}:
-                body = await handler(request, deadline=deadline)
+            if op in {"annotate", "classify", "classification_counts"}:
+                body = await self._annotate(request)
+            elif op == "classification_final":
+                body = await self._classification(request, deadline=deadline)
+            elif op == "calculation":
+                body = await self._calculation(request, deadline=deadline)
+            elif op == "semantic_search":
+                body = await self._semantic_search(request)
             else:
+                handler = self.rpc_handlers.get(op)
+                if handler is None:
+                    self._send({"error": f"no handler for rpc op {op!r}"})
+                    return
                 body = await handler(request)
             self._send({"error": None, **body})
         except PermanentProviderError:
@@ -255,6 +261,67 @@ class SandboxedRepl:
             if deadline is not None and time.monotonic() >= deadline:
                 raise TimeoutError("RPC exceeded cell wall-clock deadline") from e
             self._send({"error": f"{type(e).__name__}: {e}"})
+
+    async def _semantic_search(self, request: dict) -> dict:
+        """Parent-owned rung-4 vector search backed by a persistent ``<corpus>.vec.db`` sidecar."""
+        if self._corpus is None:
+            raise ValueError("semantic search requires a docdb session")
+        embed_handler = self.rpc_handlers.get("embed")
+        if embed_handler is None:
+            raise RuntimeError("no embed handler configured (rung 4 dormant)")
+        query = request.get("query")
+        k = request.get("k", 10)
+        if not isinstance(query, str) or isinstance(k, bool) or not isinstance(k, int) or not 1 <= k <= 1000:
+            raise ValueError("semantic_search requires query text and 1 <= k <= 1000")
+
+        import concurrent.futures
+        import threading
+
+        from rnsr.db.artifact import CorpusDB
+        from rnsr.env.embeddings import EmbeddingStore
+
+        loop = asyncio.get_running_loop()
+        cancelled = threading.Event()
+        corpus_path = self._corpus.path
+        vec_path = corpus_path.with_suffix(".vec.db")
+        model = str(self._init_options.get("embed_model") or "role:embed")
+        rescore_pool = int(self._init_options.get("rescore_candidates") or 4000)
+
+        def embed_sync(texts: list[str]) -> list[list[float]]:
+            if cancelled.is_set():
+                raise RuntimeError("semantic search cancelled")
+            coro = cast(Any, embed_handler({"op": "embed", "texts": texts}))
+            future: concurrent.futures.Future[dict[str, Any]] = asyncio.run_coroutine_threadsafe(
+                coro, loop
+            )
+            while not cancelled.is_set():
+                try:
+                    return future.result(timeout=0.1)["vectors"]
+                except concurrent.futures.TimeoutError:
+                    pass
+            future.cancel()
+            raise RuntimeError("semantic search cancelled")
+
+        def run():
+            with CorpusDB(corpus_path, mode="ro") as corpus:
+                vec_conn = sqlite3.connect(str(vec_path))
+                try:
+                    vec_conn.execute("PRAGMA busy_timeout=30000")
+                    vec_conn.execute("PRAGMA journal_mode=WAL")
+                    store = EmbeddingStore(corpus.conn, cache_conn=vec_conn,
+                                           rescore_pool=rescore_pool)
+                    stats = store.ensure(embed_sync, model=model)
+                    qvec = embed_sync([query])[0]
+                    scored = store.knn(qvec, k)
+                    return {"scored": [[cid, score] for cid, score in scored], "stats": stats}
+                finally:
+                    vec_conn.close()
+
+        try:
+            return await asyncio.to_thread(run)
+        except BaseException:
+            cancelled.set()
+            raise
 
     async def _annotate(self, request: dict) -> dict:
         """Trusted narrow writer; the child never receives a writable handle."""
@@ -276,7 +343,9 @@ class SandboxedRepl:
                 raise ValueError("annotation requires a configured llm_batch handler")
             if cancelled.is_set():
                 raise RuntimeError("annotation cancelled")
-            future = asyncio.run_coroutine_threadsafe(handler(payload), loop)
+            future: concurrent.futures.Future[dict[str, Any]] = asyncio.run_coroutine_threadsafe(
+                cast(Any, handler(payload)), loop
+            )
             while not cancelled.is_set():
                 try:
                     return future.result(timeout=0.1)
@@ -295,7 +364,9 @@ class SandboxedRepl:
                     model_identities=self._init_options.get('model_identities'),
                     cancelled=cancelled.is_set)
                 if request.get('op') == 'classification_counts':
-                    result = annotator.classification_counts(request.get('table'), request.get('column'))
+                    result = annotator.classification_counts(
+                        request.get('table'), request.get('column'),
+                        annotation_version=request.get('annotation_version'))
                 else:
                     classify = request.get('op') == 'classify'
                     method = annotator.classify if classify else annotator.annotate
@@ -313,6 +384,7 @@ class SandboxedRepl:
             raise
 
     def _check_source(self) -> None:
+        assert self._corpus is not None and self._calculations is not None
         stat = self._corpus.path.stat()
         if ((stat.st_dev, stat.st_ino) != self._source_identity or
                 _document_generation(self._corpus.conn, self._calculations._check_deadline)
@@ -320,18 +392,19 @@ class SandboxedRepl:
             raise ValueError("source changed; restart the sandbox session")
 
     async def _classification(self, request: dict, *, deadline: float | None = None) -> dict:
-        if self._corpus is None:
+        if self._corpus is None or self._calculations is None:
             raise ValueError('classification aggregates require a docdb session')
         from rnsr.env.classification import classification_final
 
-        if request.keys() - {'kind', 'op', 'table', 'column', 'operation', 'labels'}:
+        if request.keys() - {'kind', 'op', 'table', 'column', 'operation', 'labels', 'annotation_version'}:
             raise ValueError('unsupported classification arguments; counts cannot be supplied')
         try:
             with self._calculations.deadline(deadline):
                 self._corpus.conn.execute('BEGIN')
                 self._check_source()
                 answer, report = classification_final(self._corpus.conn, **{
-                    key: request[key] for key in ('table', 'column', 'operation', 'labels') if key in request},
+                    key: request[key] for key in ('table', 'column', 'operation', 'labels', 'annotation_version')
+                    if key in request},
                     cancelled=lambda: deadline is not None and time.monotonic() >= deadline)
                 self._calculations._check_deadline()
                 return {'result': {'answer': answer, 'verification': report}}
@@ -342,7 +415,7 @@ class SandboxedRepl:
         if self._corpus is None or self._calculations is None:
             raise ValueError("source calculations require a docdb session")
         action = request.get('action')
-        actions = {
+        actions: dict[str, tuple[Any, set[str]]] = {
             'source': (self._calculations.source_number,
                        {'table', 'rowid', 'column', 'unit_span', 'period_span'}),
             'source_text': (self._calculations.source_text_number,
@@ -350,7 +423,8 @@ class SandboxedRepl:
             'financial': (self._calculations.calculate_financial, {'metric', 'inputs', 'convention'}),
             'render': (self._calculations.resolve_finals, {'template', 'results', 'decimals'}),
             'compute': (self._calculations.calculate, {'operation', 'operand_ids'}),
-            'aggregate': (self._calculations.aggregate, {'operation', 'rows', 'selection', 'selection_sql', 'column'}),
+            'aggregate': (self._calculations.aggregate,
+                          {'operation', 'rows', 'selection', 'selection_sql', 'column', 'text_spans'}),
             'get': (self._calculations.get, {'record_id'}),
             'metric': (self._calculations.calculate_metric, set()),
         }
@@ -380,6 +454,7 @@ class SandboxedRepl:
         deadline = reply.get("_deadline", deadline)
         final = reply.get("final")
         if final is not None and self._verifier is not None:
+            assert self._corpus is not None and self._calculations is not None
             from rnsr.env.finalize import submitted_quotes, validate_final
 
             self._verifier.set_deadline(deadline)
@@ -392,11 +467,12 @@ class SandboxedRepl:
                     value = final["value"]
                     report = final.get('verification')
                     if isinstance(report, dict) and report.get('check') == 'source_bound_calculation':
-                        value, report = self._calculations.resolve_final(report.get('calculation_id'), value)
+                        value, report = self._calculations.resolve_final(str(report.get('calculation_id') or ''), value)
                         final['value'], final['verification'] = value, report
                     elif isinstance(report, dict) and report.get('check') == 'source_bound_calculations':
                         actual, proof = self._calculations.resolve_finals(
-                            report.get('template'), report.get('results'), decimals=report.get('decimals'))
+                            cast(str, report.get('template')), cast(dict[str, str], report.get('results')),
+                            decimals=report.get('decimals'))
                         if value != actual:
                             raise ValueError('answer differs from parent-rendered calculation values')
                         final['verification'] = proof
@@ -405,8 +481,11 @@ class SandboxedRepl:
 
                         self._calculations.validate_legacy_final(value)
                         actual, proof = classification_final(self._corpus.conn,
-                            report.get('table'), report.get('column'), report.get('operation'),
-                            report.get('labels'), cancelled=lambda: time.monotonic() >= deadline)
+                            cast(str, report.get('table')), cast(str, report.get('column')),
+                            cast(str, report.get('operation')),
+                            report.get('labels'),
+                            annotation_version=report.get('annotation_version'),
+                            cancelled=lambda: time.monotonic() >= deadline)
                         if report.get('annotation_version') != proof['classification']['annotation_version']:
                             raise ValueError('classification annotation changed after the draft was computed')
                         if value != actual:
@@ -416,16 +495,21 @@ class SandboxedRepl:
                         batch = isinstance(value, dict)
                         abstention = self._calculations.validate_legacy_final(value)
                         calc_fields = {}
+                        cls_fields = {}
                         if batch and isinstance(report, dict):
-                            # Fields bound to a certificate are resolved by the parent;
-                            # only their calculation id is taken from the child.
+                            # Fields bound to a certificate or classification aggregate are
+                            # resolved by the parent; only handles are taken from the child.
                             calc_fields = {q: item for q, item in report.items()
                                            if isinstance(item, dict) and (
                                                (item.get('check') == 'source_bound_calculation'
                                                 and isinstance(item.get('calculation_id'), str))
                                                or (item.get('check') == 'source_bound_calculations'
                                                    and isinstance(item.get('template'), str)))}
-                        quoted_value = ({q: v for q, v in value.items() if q not in calc_fields}
+                            cls_fields = {q: item for q, item in report.items()
+                                          if isinstance(item, dict)
+                                          and item.get('check') == 'classification_aggregate'}
+                        quoted_value = ({q: v for q, v in value.items()
+                                         if q not in calc_fields and q not in cls_fields}
                                         if batch else value)
                         if abstention is not None:
                             final["verification"] = abstention
@@ -440,9 +524,23 @@ class SandboxedRepl:
                                     actual, proof = self._calculations.resolve_final(spec['calculation_id'], result['value'])
                                 else:
                                     actual, proof = self._calculations.resolve_finals(
-                                        spec['template'], spec.get('results'), decimals=spec.get('decimals'))
+                                        spec['template'], cast(dict[str, str], spec.get('results')),
+                                        decimals=spec.get('decimals'))
                                 value[q] = actual
                                 final["verification"][q] = proof
+                            if cls_fields:
+                                from rnsr.env.classification import classification_final
+
+                                for q, spec in cls_fields.items():
+                                    actual, proof = classification_final(
+                                        self._corpus.conn,
+                                        cast(str, spec.get('table')), cast(str, spec.get('column')),
+                                        cast(str, spec.get('operation')), spec.get('labels'),
+                                        annotation_version=spec.get('annotation_version'),
+                                        cancelled=lambda: time.monotonic() >= deadline,
+                                    )
+                                    value[q] = actual
+                                    final["verification"][q] = proof
                             if batch:
                                 final["value"] = value
                     from rnsr.env.evidence import bind_table_evidence

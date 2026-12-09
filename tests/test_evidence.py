@@ -21,10 +21,46 @@ def test_zero_quote_final_is_medium_final_var_is_high():
         source="final", quotes_total=2, quotes_verified=2)) == "high"
 
 
-def test_survived_audit_and_pushback_are_medium():
-    assert assign_tier(AnswerEvidence(negative_audit="survived")) == "medium"
-    assert assign_tier(AnswerEvidence(pushbacks=1)) == "medium"
+def test_contested_review_is_medium_while_repaired_nudge_and_survived_audit_can_be_high():
+    assert assign_tier(AnswerEvidence(negative_audit="survived")) == "high"
+    assert assign_tier(AnswerEvidence(pushbacks=1, repaired_nudges=1, contested_reviews=0)) == "high"
+    assert assign_tier(AnswerEvidence(pushbacks=1, repaired_nudges=0, contested_reviews=1)) == "medium"
+    assert assign_tier(AnswerEvidence(pushbacks=1)) == "medium"  # legacy unsplit pushback
     assert assign_tier(AnswerEvidence(agreement=0.5, resolved_by="tiebreak")) == "medium"
+
+
+def test_page_candidate_unchecked_table_does_not_cap_prose_quote():
+    report = {
+        "passed": True,
+        "quotes": [{"matched": True, "doc_id": "filing"}],
+        "source_tables": [{"table": "t_note_001", "status": "unchecked", "binding": "quoted_page_candidate"}],
+    }
+    ev = from_final({"value": "42", "verification": report}, claim_review_required=False)
+    assert ev.tier == "high"
+    # Direct source-bound unchecked table still caps at medium; untrusted page candidate also caps at medium.
+    src_report = {**report, "source_tables": [{"table": "t_note_001", "status": "unchecked", "binding": "source"}]}
+    assert from_final({"value": "42", "verification": src_report}, claim_review_required=False).tier == "medium"
+    bad_page = {**report, "source_tables": [{"table": "t_note_001", "status": "untrusted", "binding": "quoted_page_candidate"}]}
+    assert from_final({"value": "42", "verification": bad_page}, claim_review_required=False).tier == "medium"
+
+
+def test_unrelated_untrusted_table_degraded_health_does_not_downgrade_clean_answer():
+    from rnsr.harness.evidence import health_has_global_degradation
+
+    local_only = {"grade": "degraded", "findings": [
+        {"code": "untrusted_tables", "severity": "warn", "detail": "1 of 175 untrusted"},
+    ]}
+    global_gap = {"grade": "degraded", "findings": [
+        {"code": "parse_failed", "severity": "warn", "detail": "2 failed"},
+    ]}
+    assert health_has_global_degradation(local_only) is False
+    assert health_has_global_degradation(global_gap) is True
+    assert assign_tier(AnswerEvidence(
+        quotes_total=1, quotes_verified=1, health_grade="degraded",
+        health_degraded_global=False)) == "high"
+    assert assign_tier(AnswerEvidence(
+        quotes_total=1, quotes_verified=1, health_grade="degraded",
+        health_degraded_global=True)) == "medium"
 
 
 def test_from_final_marks_empty_batch_zero_quotes():
@@ -52,7 +88,7 @@ def test_from_records_survived_negative_audit():
     ]
     ev = from_records(records)
     assert ev.negative_audit == "survived"
-    assert ev.tier == "medium"
+    assert ev.zero_quotes and ev.tier == "medium"
 
 
 def test_source_table_quality_is_scoped_to_each_batch_field():

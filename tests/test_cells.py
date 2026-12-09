@@ -72,6 +72,11 @@ class TestCellsIndex:
         # numeric cells carry the coerced number AND the lowered raw string
         assert [n for _, n in by_col["revenue_m"]] == [1234.0, 2000.0, 3234.0]
         assert [t for t, _ in by_col["revenue_m"]] == ["$1,234", "$2,000", "$3,234"]
+        # row_kind mirrors _row_kind so cross-table selection_sql can exclude totals
+        kinds = conn.execute(
+            "SELECT row_idx, row_kind FROM cells WHERE col_name='revenue_m' ORDER BY row_idx"
+        ).fetchall()
+        assert kinds == [(1, "data"), (2, "data"), (3, "total")]
 
     def test_row_idx_matches_source_rowid(self, corpus):
         conn = sqlite3.connect(corpus)

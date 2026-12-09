@@ -100,13 +100,16 @@ def _is_evidence_metadata(key: str, value: object) -> bool:
         return value is None or isinstance(value, str) and value in _EVIDENCE_ENUMS[key]
     if key in {"third_strike", "zero_quotes", "budget_warned", "claim_review_required"}:
         return type(value) is bool
-    if key in {"quotes_total", "quotes_verified", "pushbacks"}:
+    if key == "health_degraded_global":
+        return value is None or type(value) is bool
+    if key in {"quotes_total", "quotes_verified", "pushbacks", "repaired_nudges", "contested_reviews"}:
         return type(value) is int and value >= 0
     if key == "agreement":
-        return value is None or type(value) in (int, float) and math.isfinite(value) and 0 <= value <= 1
+        return value is None or (isinstance(value, (int, float)) and not isinstance(value, bool)
+                                 and math.isfinite(value) and 0 <= value <= 1)
     if key == "rungs_used":
         return isinstance(value, list) and all(type(item) is int and 0 <= item <= 5 for item in value)
-    if key == "cited_table_statuses":
+    if key in {"cited_table_statuses", "cited_source_table_statuses", "cited_page_table_statuses"}:
         return isinstance(value, list) and all(isinstance(item, str) and item in {
             "trusted", "reextracted", "untrusted", "unchecked", "unknown"} for item in value)
     return False

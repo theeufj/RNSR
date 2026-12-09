@@ -287,7 +287,7 @@ def create_app(settings: Settings | None = None, *,
 
     @app.get("/healthz")
     async def healthz() -> HealthResponse:
-        return {"status": "ok", "version": app.version}
+        return HealthResponse(status="ok", version=app.version)
 
     @app.get("/readyz", dependencies=protected)
     async def readyz() -> ReadyResponse:
@@ -315,14 +315,20 @@ def create_app(settings: Settings | None = None, *,
         if not ready:
             raise HTTPException(status_code=503,
                                 detail={"status": "not ready", **checks})
-        return {"status": "ready", **checks}
+        return ReadyResponse(
+            status="ready",
+            providers=providers,
+            run_dir_writable=bool(checks["run_dir_writable"]),
+            roles=roles,
+            corpus_root_readable=bool(checks["corpus_root_readable"]),
+        )
 
     @app.get("/metrics", dependencies=protected)
     async def metrics_endpoint() -> MetricsResponse:
         from rnsr.llm import governor
 
-        return {"metrics": metrics().snapshot(),
-                "provider": governor.current().snapshot()}
+        return MetricsResponse(metrics=metrics().snapshot(),
+                               provider=governor.current().snapshot())
 
     @app.post("/jobs", status_code=202, dependencies=protected)
     async def submit(req: JobRequest) -> JobResponse:
@@ -400,13 +406,14 @@ def _audit_metadata(record: dict) -> dict:
     # smuggling client content or host paths into the public timeline.
     enums = {
         "kind": {"start", "end", "cell", "sub_batch", "embed_batch", "search_rung",
-                 "negative_audit", "claim_review", "claim_review_decision", "root_call_started",
-                 "root_call_completed", "root_call_failed", "unverified_recovery", "budget_breached",
-                 "no_code", "sandbox_restarted", "final_observation_review", "completeness_pushback",
-                 "budget_warning", "damping", "final", "error", "recovery", "env_log"},
-        "status": {"final", "recovered", "budget_exhausted", "error", "reviewed",
+                 "negative_audit", "claim_review", "claim_review_decision", "claim_review_halted",
+                 "certificate_nudge", "root_call_started", "root_call_completed", "root_call_failed",
+                 "unverified_recovery", "budget_breached", "no_code", "sandbox_restarted",
+                 "final_observation_review", "completeness_pushback", "budget_warning",
+                 "damping", "final", "error", "recovery", "env_log"},
+        "status": {"final", "recovered", "budget_exhausted", "error", "reviewed", "partial",
                    "completed", "skipped", "supported", "unverified", "disabled", "not_applicable"},
-        "mode": {"docdb", "classic"},
+        "mode": {"docdb", "classic", "dci", "lean"},
         "phase": {"queue", "provider", "review", "adjudication"},
         "timeout_scope": {"overall", "request"},
     }

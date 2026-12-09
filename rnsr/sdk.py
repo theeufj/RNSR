@@ -142,7 +142,8 @@ def corpus_env(corpus_db: str | Path, *,
     from rnsr.harness.playbook import discover_playbook
 
     playbook = discover_playbook(Path(corpus_db).parent, Path(corpus_db).with_suffix(""))
-    return EnvSpec(mode="docdb", corpus_db=str(corpus_db), manifest=manifest,
+    mode = "docdb" if metric_contract is not None else settings.routing_mode
+    return EnvSpec(mode=mode, corpus_db=str(corpus_db), manifest=manifest,
                    playbook=playbook, metric_contract=metric_contract)
 
 
@@ -290,7 +291,8 @@ async def answer_batch(
     def notify(i: int) -> None:
         row = out[i]
         row.raw_answer = row.answer
-        row.answer = publish_answer(row.answer, row.tier, abstain_below)
+        published = publish_answer(row.answer, row.tier, abstain_below)
+        row.answer = None if published is None else str(published)
         if on_result:
             on_result(i, row)
 

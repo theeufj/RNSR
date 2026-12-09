@@ -181,7 +181,10 @@ def test_prompt_documents_enforced_proofs_and_preserves_negative_values():
     from rnsr.harness.prompts.base import _FINANCIAL_ADDON, render_system
 
     prompt = render_system('docdb')
-    assert 'FINAL_CALCS' in prompt and '{prior}' in prompt
+    # Unified finalization: FINAL(calcs=..., template=..., decimals=...) is the
+    # documented path and FINAL_CALCS its named alias.
+    assert 'FINAL_CALCS' in prompt and 'calcs=' in prompt
+    assert 'template=' in prompt and 'decimals=' in prompt
     assert 'semantic_classify' in prompt and 'expected_count' in prompt
     assert 'Preserve negative computed' in _FINANCIAL_ADDON
     assert 'do not answer NOT_FOUND solely' in _FINANCIAL_ADDON

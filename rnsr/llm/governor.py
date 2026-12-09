@@ -300,9 +300,18 @@ class GovernedClient:
             timeout_s=timeout_s, on_admitted=on_admitted)
 
     async def embed(self, texts, *, model):
+        from rnsr.llm.cost import make_usage
+
+        def _embed_usage(batch_texts):
+            est_tokens = sum(max(1, len(str(t)) // 4) for t in batch_texts)
+            return make_usage(model, est_tokens, 0)
+
         if getattr(self._inner, "embeds_individually", False):
             async def one(text):
-                vectors = await self._guarded(lambda: self._inner.embed([text], model=model))
+                vectors = await self._guarded(
+                    lambda: self._inner.embed([text], model=model),
+                    usage_of=lambda _res: _embed_usage([text]),
+                )
                 if len(vectors) != 1:
                     raise ValueError("provider returned an invalid embedding count")
                 return vectors[0]
@@ -315,7 +324,10 @@ class GovernedClient:
                     if not task.done():
                         task.cancel()
                 await asyncio.gather(*tasks, return_exceptions=True)
-        return await self._guarded(lambda: self._inner.embed(texts, model=model))
+        return await self._guarded(
+            lambda: self._inner.embed(texts, model=model),
+            usage_of=lambda _res: _embed_usage(texts),
+        )
 
     async def list_models(self):
         return await self._guarded(self._inner.list_models)

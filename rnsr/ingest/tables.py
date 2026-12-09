@@ -110,17 +110,22 @@ def _populate_cells(
     schema_entries: list[dict],
     col_values: list[list],
     raw_columns: list[list[str | None] | None],
+    kinds: list[str] | None = None,
 ) -> None:
     """Write every data cell into the derived `cells` index (Stage 1).
 
     row_idx is the source table rowid (fresh tables insert rowids 1..n in
     order). Numeric cells carry both the coerced number and the lowered raw
     string, so a text probe for "3,400" and a SQL probe for 3400 both hit.
+    ``row_kind`` mirrors ``_row_kind`` so cross-table ``selection_sql`` queries
+    over ``cells`` can exclude totals/subtotals without joining every ``t_*``.
     """
     schema.ensure_cells_table(conn)
     rows: list[tuple] = []
     n_rows = len(col_values[0]) if col_values else 0
+    row_kinds = kinds if kinds is not None else ["data"] * n_rows
     for i in range(n_rows):
+        rk = row_kinds[i] if i < len(row_kinds) else "data"
         for c, entry in enumerate(schema_entries):
             value = col_values[c][i]
             if entry["raw_col"] is not None:        # numeric column
@@ -132,9 +137,13 @@ def _populate_cells(
                 num = None
             if text is None and num is None:
                 continue
-            rows.append((doc_id, table, i + 1, entry["name"], text, num))
+            rows.append((doc_id, table, i + 1, entry["name"], text, num, rk))
     if rows:
-        conn.executemany("INSERT INTO cells VALUES (?,?,?,?,?,?)", rows)
+        conn.executemany(
+            "INSERT INTO cells (doc_id, table_name, row_idx, col_name, text_value, num_value, row_kind) "
+            "VALUES (?,?,?,?,?,?,?)",
+            rows,
+        )
 
 
 @dataclass
@@ -260,7 +269,7 @@ def build_data_table(
 
     if cells:
         _populate_cells(conn, doc_id, table, schema_entries, col_values,
-                        raw_columns)
+                        raw_columns, kinds=kinds)
 
     pages = [raw.row_page(i) for i in range(len(raw.rows))] or [raw.page]
     return BuiltTable(

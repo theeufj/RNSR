@@ -122,3 +122,32 @@ class TestLadderRung4:
             assert res.stdout == "chunk True\n"
         finally:
             await repl.close()
+
+    async def test_rung4_persists_sidecar_across_sessions(self, corpus):
+        from rnsr.env.sandbox import SandboxedRepl
+
+        embed = _seeded_embed()
+        calls = {"n": 0}
+
+        async def embed_handler(req):
+            calls["n"] += len(req["texts"])
+            return {"vectors": embed(req["texts"])}
+
+        async def log(req):
+            return {}
+
+        for session in range(2):
+            repl = SandboxedRepl(rpc_handlers={"embed": embed_handler, "log": log})
+            await repl.start(mode="docdb", corpus_db=str(corpus))
+            try:
+                res = await repl.exec_cell("hits = search('goodwill topic', rung=4)\nprint(len(hits))")
+                assert res.ok, res.error
+            finally:
+                await repl.close()
+            if session == 0:
+                first_calls = calls["n"]
+                assert first_calls > 1
+                assert corpus.with_suffix(".vec.db").exists()
+            else:
+                # Second session embeds only the single query text, reusing all chunk vectors.
+                assert calls["n"] == first_calls + 1

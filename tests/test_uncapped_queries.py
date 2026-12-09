@@ -18,7 +18,7 @@ ENV = EnvSpec(mode="classic", context="North: 2\nSouth: 3")
 
 def runner(root, sub=None, **settings):
     return RootRunner(root_client=root, root_model="root", sub_client=sub or MockLLM(),
-                      sub_model="sub", settings=Settings(**settings))
+                      sub_model="sub", settings=Settings.research(**settings))
 
 
 async def test_reaches_final_past_all_four_previous_query_caps(tmp_path, monkeypatch):

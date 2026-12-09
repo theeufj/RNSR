@@ -102,6 +102,30 @@ def test_non_string_arguments_are_rejected_cleanly(corpus, table, column, operat
         classification_final(conn, table, column, operation, ["alpha"])
 
 
+def test_default_classify_votes_is_one_and_version_pin_catches_overwrite(corpus):
+    with sqlite3.connect(corpus) as conn:
+        calls = {"n": 0}
+
+        def counting_provider(req):
+            calls["n"] += 1
+            return provider(req)
+
+        first = Annotator(conn, counting_provider).classify(
+            TABLE, "category", "Classify once", where=SCOPE,
+            expected_count=3, allowed_labels=LABELS)
+        assert calls["n"] == 1
+        version = first["annotation_version"]
+        assert classification_final(conn, TABLE, "category", "count", ["alpha"],
+                                    annotation_version=version)[0] == "Answer: 2"
+        # Overwriting the same column with a different scope invalidates the pinned version.
+        Annotator(conn, provider).classify(
+            TABLE, "category", "Classify subset", where=SCOPE + " AND line_no<=3",
+            expected_count=2, allowed_labels=["alpha", "beta"], force=True)
+        with pytest.raises(ValueError):
+            classification_final(conn, TABLE, "category", "count", ["alpha"],
+                                 annotation_version=version)
+
+
 def test_direct_final_keeps_proof_and_metadata_on_one_snapshot(corpus, monkeypatch):
     with sqlite3.connect(corpus) as conn:
         first = classify(conn)

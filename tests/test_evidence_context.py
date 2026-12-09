@@ -108,7 +108,7 @@ def test_quote_tables_are_bound_only_to_their_canonical_pages(scoped_corpus):
         submitted['source_tables'] = [{'table': 't_report_007', 'status': 'trusted'}]
         table = bind_table_evidence(conn, submitted)
         assert table['source_tables'] == [{
-            'table': 't_report_007', 'status': 'unchecked', 'binding': 'quoted_page_candidate'}]
+            'table': 't_report_007', 'status': 'unchecked', 'binding': 'source'}]
         prose = bind_table_evidence(conn, verifier.verify('2021', ['Revenue by division, fiscal 2021']))
         assert prose['source_tables'] == []
     finally:

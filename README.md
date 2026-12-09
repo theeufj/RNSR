@@ -1,15 +1,42 @@
 # RNSR — DocDB-RLM
 
 RNSR answers questions across document collections using retained source text,
-typed SQLite tables and a sandboxed model loop. It is designed for work such as
-reconciling invoice totals, following amended agreements and answering related
-fields across a matter.
+typed SQLite tables, parent-executed calculations, and a sandboxed REPL loop.
+It is built for **auditability at a known price**: every answer carries
+parent-verified citations back to frozen source spans, and computed answers can
+carry replayable derivations over immutable rows and text spans.
 
-Ingest once into `corpus.db`. Use the model to interpret evidence, use code for
-arithmetic, and return answers with source verification and review signals.
+## What the benchmarks actually show
 
-The [design specification](docdb-rlm-design-spec.md) describes the architecture;
-current behavior and limitations are documented below and in the linked guides.
+Controlled five-arm evaluations (`closed-book`, whole-document prompting,
+classic flat-string REPL, direct-corpus-interaction `dci` / `dci-raw`, and
+`docdb`) over identical corpora establish three measured claims and one clear
+limit:
+
+1. **No accuracy advantage over a plain REPL within a context window.** On
+   real filings (FinanceBench 40-question subset and 113-question full runs),
+   every reading arm ties within noise (paired McNemar $p \ge 0.55$ between
+   Classic, DCI, and DocDB; all reading arms clear closed-book recall by >30
+   points). See [public subset](docs/benchmarks/public-2026-10.md),
+   [provisional full runs](docs/benchmarks/public-full-2026-10.md), and
+   [matter benchmarks](docs/benchmarks/matters-2026-10.md).
+2. **Layout-aware ingestion + scan transcription prevent silent omissions.** On
+   the heterogeneous dense matter (566 docs, 5 invoice layouts, 34 scanned
+   invoices), raw fast-text extraction (`dci-raw`) dropped to 30/38 with seven
+   confident wrong totals, whereas ingested text reached 37/38 and DocDB 38/38.
+3. **Beyond-window aggregation needs code, and DocDB alone produces receipts.**
+   On ~600k-token dense matters, whole-document prompting drops to 3–4/15 on
+   aggregations while REPL arms reach 15/15. DocDB is the only arm with
+   parent-verified citations (112/113 on FinanceBench) and replayable
+   derivations (22/37 FinanceBench numerics, 12–16/21 dense-matter aggregates),
+   at roughly **2–3× the cost** of a plain REPL.
+
+Because paying 2–3× on plain within-window lookups buys nothing, `Settings`
+defaults to **adaptive routing** (`RNSR_ROUTING_MODE=auto`): clean, small
+lookup workloads run a lean REPL (`ls`/`grep`/`read` + parent quote
+verification) and escalate to full DocDB certificates and semantic claim review
+only for computed aggregations, scans, degraded corpora, or >100k-token
+collections. Pin `RNSR_ROUTING_MODE=docdb` or `lean` to override.
 
 ## Quickstart
 
@@ -24,18 +51,12 @@ rnsr ingest report.pdf exhibits.docx ledger.xlsx -o corpus.db --report ingest.js
 rnsr query corpus.db "What is the total outstanding invoice balance?"
 ```
 
-The ingestion stack supports PDFs, Office files, CSV, text and email containers.
-Scans can use configured vision transcription. Unread scans and parse failures
-are reflected in corpus health. Query-only installations need `pip install -e .`
-and a prebuilt corpus artifact.
+The ingestion stack supports PDFs, Office files, CSV, text, images, and email
+containers. Scanned pages use configured vision transcription (`auto` by
+default); unread scans and parse failures are tracked in corpus health.
+Query-only installations need `pip install -e .` and a prebuilt `corpus.db`.
 
-## Choose the workflow
-
-A single document that fits the model context and needs straightforward reading
-may be cheaper to answer directly. RNSR is intended for repeated questions over
-collections, computed answers over sets, changing document versions and
-inspectable source evidence. Interpretation and source selection still require
-validation; exact arithmetic alone does not prove the right values were selected.
+## Batched forms and workflows
 
 For a form or question list, related fields share exploration:
 
@@ -47,11 +68,10 @@ rnsr regress --answers out/answers_chunk1.csv --golden golden.json \
   --map questions.map.json --min-accuracy 0.95 --max-false-positive-rate 0.15
 ```
 
-Outputs include answers, per-field status/evidence and a run report. Checkpoints
-resume successful answers for the same source revision. Folder caches **retain
-archived sources**: new files are appended and changed files replaced, but
-removing a file from the input folder does not delete it from an existing corpus.
-Use a fresh work directory to build a snapshot excluding removed sources.
+Outputs include answers, per-field status/evidence, and a run report.
+Checkpoints resume successful answers for the same source revision. Folder
+caches **retain archived sources**: new files are appended and changed files
+replaced, while removed files stay until you build in a fresh work directory.
 
 ## Python and HTTP
 
@@ -67,81 +87,60 @@ answers = sdk.answer_batch_sync(questions, "corpus.db", batch_size=8,
                                 settings=Settings.production())
 ```
 
-The SDK and CLI use the same answering core. Worker recipes are in
-[docs/examples](docs/examples/). Install `.[service]` for `rnsr serve`; the service
-requires a bearer token and an allowed corpus root. Authorized job results
-include evidence, citations, health, support-review state and audit references.
-See [operations](docs/operations.md) for deployment, retention and tenancy limits.
+The SDK and CLI share the same answering core. Worker recipes are in
+[docs/examples](docs/examples/). Install `.[service]` for `rnsr serve`; every
+route except `/healthz` requires `RNSR_SERVICE_TOKEN` and confines corpus paths
+to `RNSR_SERVICE_CORPUS_ROOT`. See [operations](docs/operations.md) for
+deployment, retention, and tenancy boundaries.
 
-## Evidence and trust
+## Evidence, certificates, and trust tiers
 
-Source text and table rows are frozen after ingestion. Final quotes are checked
-again by the parent process. Source-bound calculation and classification proofs
-are independently recomputed; semantic support review checks whether the
-provided evidence addresses the requested claim.
+Source text and extracted table rows are frozen by SQLite triggers after
+ingestion. Final quotes are re-verified by the parent process using FTS5
+pre-filtering against the read-only snapshot. Source-bound arithmetic
+(`source_number`, `source_text_number`, `calculate`, `aggregate` over table
+rows and/or prose spans) and classification counts (`semantic_classify` +
+`annotation_version` pinning) are independently recomputed by the parent.
 
-Evidence includes quote counts, cited tables and their validation status,
-retrieval rungs, support-review state, recovery and consensus signals. Ordinary
-quotes conservatively inherit table quality from their canonical cited pages;
-calculation/classification proofs bind their exact tables. Disabling support
-review is visible and prevents a high tier in DocDB mode.
-
-A trust tier is a rule-derived review signal, not a calibrated probability or a
-legal certification. See [answer validation](docs/answer-validation.md) and
+A trust tier (`high` / `medium` / `low`) is a rule-derived review signal, not a
+calibrated probability of correctness. Offline calibration over 587 recorded
+DocDB answers (`python -m rnsr.eval.tier_calibration`) separates clean
+repaired nudges and unrelated corpus-table warnings from contested per-field
+reviews and directly bound unchecked tables. See
+[answer validation](docs/answer-validation.md) and
 [trust tiers](docs/trust-tiers.md).
 
-Ingestion outcomes persist per document and attachment across resume and
-replacement. Existing format-v3 artifacts remain readable. Older artifacts
-without per-document outcomes retain their historical aggregate gaps
-conservatively when extended; rebuild them to recover complete attribution.
-Migration from older formats remains explicit: `rnsr migrate corpus.db`.
+## Deployment settings and bounded defaults
 
-## Evaluation status
+`Settings` defaults are **bounded**: 32 root iterations, 128 sub-calls, 600 s
+wall clock, $2 per query, 8 in-flight requests, 120 RPM, and a $25 run spend
+ceiling.
 
-Historical results and sample sizes are in
-[benchmark history](docs/benchmark-history.md). They used an older scorer and
-must not be read as verified accuracy of the current implementation. The
-[offline scoring audit](docs/benchmarks/scoring-audit.json) preserves aggregate
-agreement/adjudication counts without changing original predictions.
+- Use `RNSR_PROFILE=production` (`Settings.production()`) for redacted
+  trajectories, 30-day retention, and JSON logs (see
+  [production example](deploy/.env.production.example)).
+- Use `RNSR_PROFILE=research` (`Settings.research()`) to opt explicitly into
+  unlimited query/run caps for interactive ablations.
 
-New evaluations accept exact normalized text or unambiguous scalar numeric
-agreement automatically; other answers need contextual adjudication. Run
-manifests bind resume to source/question hashes, models, settings, code and
-scorer version. See [evaluation](docs/evaluation.md) for frozen-rule, held-out
-and calibration protocols. Live held-out results must be reported separately
-from offline implementation tests and tuned form fixtures.
+Generated code has no provider credentials or network access; provider calls
+and rung-4 vector sidecar caches (`<corpus>.vec.db`) are brokered and metered
+by the parent.
 
-## Deployment settings
-
-Research defaults allow unlimited overall iterations, time and spending, with
-full trajectories retained. Individual calls and code cells still time out.
-For a bounded deployment starting point:
-
-```bash
-export RNSR_PROFILE=production
-rnsr doctor
-```
-
-The [production example](deploy/.env.production.example) documents the preset and
-its overrides. Replace or remove existing research `RNSR_*` overrides when
-selecting it: explicit environment values still win, and a zero cap disables
-that limit. Generated code has no provider credentials or network access;
-provider calls are brokered by the parent. Spending caps stop future requests
-once recorded usage reaches the ceiling; already running requests can add cost.
-
-## Development
+## Evaluation and development
 
 ```bash
 pip install -e ".[eval,dev,service,secure]"
-pytest                     # offline by default; live tests opt in
 ruff check .
+mypy
+pytest                     # offline by default; live tests opt in
 ```
 
-Useful commands: `rnsr health corpus.db`, `rnsr doctor`, `rnsr trajectory`,
-`rnsr eval`, `rnsr gate`, and `rnsr replay`.
+Useful commands: `rnsr health corpus.db`, `rnsr doctor --check-models`,
+`rnsr trajectory`, `rnsr eval`, `rnsr gate`, `rnsr replay`, and
+`python -m rnsr.eval.tier_calibration`.
 
-The search ladder, index parity requirements and staged storage work are in
-[search contract](docs/search-contract.md) and
-[storage plan](docs/engine-poc-plan.md). Cross-document schema mapping remains
-an explicit proposal-and-join operation. Scale changes should preserve source
-provenance and pass replay checks before replacing the SQLite paths.
+Historical pre-October results are archived separately in
+[benchmark history](docs/benchmark-history.md). Live held-out evaluation
+protocols live in [evaluation](docs/evaluation.md), and the
+[design specification](docdb-rlm-design-spec.md) /
+[storage plan](docs/engine-poc-plan.md) describe the underlying architecture.

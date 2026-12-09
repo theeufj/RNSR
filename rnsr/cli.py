@@ -78,15 +78,18 @@ def ingest(
 
     if replace:
         stats = replace_document(
-            out, replace, sources[0], config=settings, transcriber=transcriber)
+            out, replace, sources[0], config=settings, transcriber=transcriber,
+            prose_checker=prose_checker, vision=vision)
         if len(sources) > 1:
             stats = append_ingest(
-                sources[1:], out, config=settings, transcriber=transcriber)
+                sources[1:], out, config=settings, transcriber=transcriber,
+                prose_checker=prose_checker, vision=vision)
         console.print(f"replaced {replace}: {stats}")
         return
     if append:
         stats = append_ingest(
-            sources, out, config=settings, transcriber=transcriber)
+            sources, out, config=settings, transcriber=transcriber,
+            prose_checker=prose_checker, vision=vision)
         console.print(f"appended: {stats}")
         return
 

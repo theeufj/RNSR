@@ -15,13 +15,13 @@ Implementation: [`rnsr/harness/evidence.py`](../rnsr/harness/evidence.py).
 | `quotes_total` / `quotes_verified` | quotes submitted vs quotes that matched retained text |
 | `third_strike` | historical trajectories only: a failed-quote attempt was accepted; current execution rejects repeated invalid quotes |
 | `zero_quotes` | an exempt yes/no/absence answer submitted no quotes; value-bearing answers require quotes |
-| `negative_audit` | `none` · `probed` (FTS check, clean) · `flagged` (hits found) · `survived` (flagged, then resubmitted unchanged) |
-| `pushbacks` | completeness / batch-gap rejections before accept |
+| `negative_audit` | `none` · `probed` (FTS check, clean) · `flagged` (hits found, low) · `survived` (flagged, re-checked and resubmitted; retained for diagnostics, does not cap at medium) |
+| `pushbacks` / `repaired_nudges` / `contested_reviews` | total pushbacks split into resolved mechanical nudges (completeness/certificate nudge — non-degrading once repaired) vs per-field claim-review rejections (`contested_reviews > 0` caps at medium) |
 | `status` | loop status (`final` / `recovered` / `budget_exhausted` / `error`) |
 | `agreement` / `resolved_by` | consensus vote, when `--consensus > 1` |
-| `health_grade` | corpus health at answer time |
+| `health_grade` / `health_degraded_global` | corpus health at answer time; `degraded` degrades an answer when corpus-wide gaps exist (parse failures, untranscribed scans, low pass rate), not solely because an unrelated table elsewhere in the corpus was untrusted |
 | `budget_warned` | the harness told the model to converge |
-| `cited_table_statuses` | parent-derived statuses for source-bound tables and canonical cited-page candidates |
+| `cited_source_table_statuses` / `cited_page_table_statuses` | parent-derived statuses separated by binding: direct `source` table bindings vs `quoted_page_candidate` tables sharing a quoted page |
 | `cited_tables` | source-bound tables, plus conservative table candidates on canonical cited pages |
 | `claim_review_status` | `supported` · `disabled` · `not_applicable` · `unverified` · `unknown` |
 | `claim_review_required` | whether the answer belongs to a DocDB support-review contract |
@@ -60,13 +60,11 @@ Otherwise **medium** if any of:
 
 - `zero_quotes` on a `final` source
 - some quotes failed verification
-- `negative_audit == survived`
-- any completeness pushback
-- `health_grade == degraded`
+- `contested_reviews > 0` (per-field claim-review rejection; resolved mechanical nudges such as `certificate_nudge` or `completeness_pushback` do not cap an answer that supplied stronger proof, and a rejection on one batch field does not degrade clean sibling fields)
+- `health_grade == degraded` with corpus-wide gaps (`health_degraded_global != False`)
 - `budget_warned`
 - consensus `tiebreak` / `split`, or `agreement < 1`
-- a cited table is `untrusted` or `unchecked`
-- table quality is unknown
+- any cited table is `untrusted` or `unknown`, or a directly bound `source` table is `unchecked` (ordinary prose quotes sharing a page with a structurally valid `unchecked` table are not downgraded)
 - support review was disabled, or required review has no supported decision
 
 Otherwise **high**.

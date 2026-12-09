@@ -1,7 +1,57 @@
 # Changelog
 
-## Unreleased
+## 1.0.0rc1
 
+### Auditability, reliability, and adaptive routing overhaul (December 2026)
+
+- **Bounded defaults & verified models.** `Settings` now defaults to bounded
+  query/run caps (`max_root_iters=32`, `max_sub_calls=128`, `max_wall_s=600`,
+  `max_spend_usd=2`, `max_in_flight_requests=8`, `max_requests_per_minute=120`,
+  `run_spend_ceiling_usd=25`); `Settings.research()` / `RNSR_PROFILE=research`
+  is the explicit opt-in for unlimited caps. `rnsr/llm/validate.py` `_matches`
+  no longer accepts reverse-prefix typos (`gpt-5.6-tera` against `gpt-5`).
+  `DEFAULT_MODELS` updated to verified Dec 2026 models (`claude-sonnet-5-5` /
+  `claude-haiku-5-5`, `gpt-6.2-sol` / `gpt-6-luna` / `gpt-6.1-terra`,
+  `gemini-3.8-flash` / `gemini-3.5-flash-lite`); `openai_client` strips
+  sampling params on `gpt-6*` and meters cached prompt tokens alongside Gemini;
+  `cost.py` models long-context tiered pricing (Haiku 5.5 >100k 5×, GPT-6 >272k
+  2×/1.5×).
+- **Scaling, concurrency, and drift fixes.** `Verifier` (`rnsr/env/verify.py`)
+  pre-filters candidate docs via `fts_chunks` instead of normalizing the entire
+  corpus twice per query. Rung-4 embeddings persist in a parent-owned
+  `<corpus>.vec.db` sidecar (invalidating stale chunk digests / model swaps)
+  and meter usage through `BudgetLedger` and `Governor`. `semantic_classify`
+  defaults to `votes=1` in code (matching the prompt), pins explicit
+  `annotation_version` handles through `classification_counts` /
+  `FINAL_CLASSIFICATION`, and sets `PRAGMA busy_timeout=30000`.
+  `lifecycle.append` / `replace_document` parse and transcribe outside
+  `BEGIN IMMEDIATE` and accept `--llm` hooks from the CLI. Fixed HTTP audit
+  allowlist (`certificate_nudge`, `claim_review_halted`) and trajectory replay
+  pushback parity.
+- **Offline trust-tier calibration & reachable certificates.** Added
+  `rnsr.eval.tier_calibration` over existing `runs/` records (zero API spend).
+  Redesigned `assign_tier()` to separate repaired mechanical nudges from
+  per-field contested reviews, prevent unrelated corpus-level `untrusted_tables`
+  warnings from downgrading clean answers, and bind table quality on exact
+  row-line overlap rather than page co-occurrence. Added `row_kind` to `cells`
+  (schema + migration), mixed table+prose span support in `aggregate()`
+  (`text_spans=` and 4-column `UNION ALL` `selection_sql`, 32k char limit), and
+  `table_groups()` header clustering.
+- **Adaptive routing, simplified controller API, and maintainability.**
+  Decomposed `RootRunner.run()` into `LoopState` + composable `AcceptanceGate`
+  pipeline (`rnsr/harness/gates.py`) and `rnsr/harness/consensus.py`. Added
+  `routing_mode="auto"` (`rnsr/harness/routing.py`) to route clean small
+  lookups to a lean REPL (`ls`/`grep`/`read` + parent quote verify) with
+  selective high-risk review escalation, unified `FINAL`/`FINAL_BATCH` APIs,
+  exposed `ls`/`grep`/`read` in DocDB, made `_FINANCIAL_ADDON` opt-in via
+  `Playbook`, moved CUAD/FinanceBench clause rubrics to `Playbook.review_rubrics`,
+  merged `partb-scores` rubric improvements, added `rnsr.eval.datasets.real_scans`
+  scan-authenticity loader, and added `mypy` to `dev` and CI.
+- **Packaging & repo hygiene.** Added root MIT `LICENSE`, removed unreferenced
+  `ground_truth_v0.1.3*.csv` from git and sdist, documented synthetic
+  provenance in `testMatter/README.md`, published
+  `docs/benchmarks/public-full-2026-10.md`, and aligned `README.md` with the
+  auditability positioning.
 - Fixed: a judge call that returned no verdict was scored as a vote for
   "wrong". The judge reply budget was 400 output tokens, which a reasoning
   model also spends on hidden reasoning, so `gemini-3.8-flash` was cut off
@@ -16,6 +66,9 @@
   `rejudge_summary.json` (`judge_unavailable`, `accuracy_judged`, per-judge
   `failed_calls`/`undetermined_rows`), warned about on the command line and
   flagged in the cross-system report as making the totals lower bounds.
+
+### Prior October 2026 changes (included in 1.0.0rc1)
+
 - Benchmark instrument (`docs/benchmarks/public-full-2026-10.md`). `rnsr eval
   --repeat K` answers the same items K times into `<bench>-<system>-r<k>`;
   a `closed-book` arm (question only, no documents) measures how much of a

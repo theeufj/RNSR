@@ -63,11 +63,11 @@ def _content_param(prompt: str | PromptSegments) -> str | list[dict]:
         return prompt.tail
     # Each block ends with the newline the flat rendering would place between
     # parts, so the model reads the same text either way.
-    blocks = [{"type": "text", "text": text + "\n"} for text in prompt.stable]
+    blocks: list[dict[str, object]] = [{"type": "text", "text": text + "\n"} for text in prompt.stable]
     if prompt.tail:
         blocks.append({"type": "text", "text": prompt.tail})
     else:
-        blocks[-1]["text"] = blocks[-1]["text"][:-1]
+        blocks[-1]["text"] = str(blocks[-1]["text"])[:-1]
     last_stable = len(prompt.stable) - 1
     blocks[last_stable] = {**blocks[last_stable], "cache_control": _CACHE}
     return blocks

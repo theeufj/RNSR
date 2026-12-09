@@ -92,7 +92,8 @@ def _dci_namespace(files: dict[str, str]) -> dict:
         is ordinary Python over the returned string."""
         rx = re.compile(pattern, re.IGNORECASE if ignore_case else 0)
         targets = [os.path.basename(path)] if path else names
-        out, hits = [], 0
+        out: list[str] = []
+        hits = 0
         for name in targets:
             with open(os.path.join(root, name), encoding="utf-8") as fh:
                 lines = fh.read().splitlines()
@@ -276,11 +277,12 @@ def main() -> None:
     # when the original TextIOWrapper is collected.
     rfile = sys.stdin.buffer
     wfile = sys.stdout.buffer
-    sys.stdout.detach()
+    if hasattr(sys.stdout, "detach"):
+        sys.stdout.detach()
     sink = sys.stderr
     sys.stdout = sink
-    sys.__stdout__ = sink
-    sys.__stderr__ = sink
+    sys.__stdout__ = sink  # type: ignore[misc,assignment]
+    sys.__stderr__ = sink  # type: ignore[misc,assignment]
     Child(Channel(rfile, wfile)).serve()
 
 

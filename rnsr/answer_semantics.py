@@ -79,7 +79,7 @@ def publish_answer(value: object, tier: str | None,
         raise ValueError("abstain_below must be off, low, medium, or high")
     if value is None:
         return None
-    if abstain_below != "off" and TIER_RANK.get(tier, -1) <= TIER_RANK[abstain_below]:
+    if abstain_below != "off" and TIER_RANK.get(tier or "", -1) <= TIER_RANK[abstain_below]:
         return "NEEDS REVIEW"
     return value
 

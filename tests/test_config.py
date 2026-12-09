@@ -7,14 +7,19 @@ from rnsr.config import Settings
 
 def test_spec_defaults():
     s = Settings()
-    # Query limits are opt-in; execution timeouts stay enabled.
-    assert s.max_root_iters == 0
-    assert s.max_sub_calls == 0
-    assert s.max_wall_s == 0.0
-    assert s.max_spend_usd == 0.0
+    # Query and run limits are bounded by default; opt into unlimited via Settings.research().
+    assert s.max_root_iters == 32
+    assert s.max_sub_calls == 128
+    assert s.max_wall_s == 600.0
+    assert s.max_spend_usd == 2.0
+    assert s.max_in_flight_requests == 8
+    assert s.max_requests_per_minute == 120
+    assert s.run_spend_ceiling_usd == 25.0
     assert s.cell_timeout_s > 0
     assert s.root_timeout_s > 0
     assert s.sub_concurrency == 16
+    assert s.trajectory_content == "full"
+    assert s.log_format == "text"
     # §3.3 validation
     assert s.table_confidence_threshold == 0.7
     assert s.arithmetic_rel_tol == 0.005
@@ -28,6 +33,24 @@ def test_spec_defaults():
     assert (s.chunk_chars, s.chunk_overlap) == (1500, 200)
     assert s.sub_call_char_budget == 200_000
     assert s.expansion_max_rounds == 3
+
+
+def test_research_preset_is_uncapped():
+    s = Settings.research()
+    assert s.max_root_iters == 0
+    assert s.max_sub_calls == 0
+    assert s.max_wall_s == 0.0
+    assert s.max_spend_usd == 0.0
+    assert s.run_spend_ceiling_usd == 0.0
+    assert s.max_requests_per_minute == 0
+    assert s.trajectory_content == "full"
+
+
+def test_research_env_profile(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("RNSR_PROFILE", "research")
+    s = Settings.from_env()
+    assert s.max_root_iters == 0 and s.max_spend_usd == 0.0 and s.run_spend_ceiling_usd == 0.0
 
 
 def test_env_overrides(monkeypatch, tmp_path):
@@ -96,7 +119,7 @@ def test_secret_settings_are_not_in_repr():
     assert "secret-key" not in repr(settings)
 
 
-def test_production_preset_is_bounded_without_changing_research_defaults():
+def test_production_preset_adds_hardening_over_bounded_defaults():
     settings = Settings.production()
     assert all(getattr(settings, name) > 0 for name in (
         "max_root_iters", "max_sub_calls", "max_wall_s", "max_spend_usd",
@@ -105,8 +128,9 @@ def test_production_preset_is_bounded_without_changing_research_defaults():
     assert settings.trajectory_retention_days == 30
     assert settings.log_format == "json"
     assert settings.claim_review_enabled and not settings.allow_degraded
-    assert Settings().max_spend_usd == Settings().trajectory_retention_days == 0
+    assert Settings().max_spend_usd > 0 and Settings().trajectory_retention_days == 0
     assert Settings().trajectory_content == "full"
+    assert Settings.research().max_spend_usd == 0.0
 
 
 def test_production_env_profile_accepts_explicit_field_overrides(monkeypatch, tmp_path):

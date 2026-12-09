@@ -90,19 +90,20 @@ runtime or spend guarantees for the current uncapped defaults.
 | Per question | ~1–3 min wall each, 3 concurrent | typically $0.05–0.30 in the earlier workflow |
 | 100 questions | a few hours | previously estimated at $10–40 |
 
-Queries now default to unlimited iterations, sub-calls, wall time and spend:
-`RNSR_MAX_ROOT_ITERS`, `RNSR_MAX_SUB_CALLS`, `RNSR_MAX_WALL_S` and
-`RNSR_MAX_SPEND_USD` are all `0`. There is no guaranteed worst-case runtime
-or spend. Set any of those variables to a positive value to impose that
-limit, or set `RNSR_RUN_SPEND_CEILING_USD` to stop new requests across the
-whole job after recorded usage reaches a chosen amount. In-flight requests
-can still add cost.
+Queries default to bounded caps (`RNSR_MAX_ROOT_ITERS=32`,
+`RNSR_MAX_SUB_CALLS=128`, `RNSR_MAX_WALL_S=600`, `RNSR_MAX_SPEND_USD=2` per
+question, scaled sub-linearly for batches) and a run-level spend ceiling of
+`RNSR_RUN_SPEND_CEILING_USD=25` (with `RNSR_MAX_IN_FLIGHT_REQUESTS=8` and
+`RNSR_MAX_REQUESTS_PER_MINUTE=120`). Raise `RNSR_RUN_SPEND_CEILING_USD` for
+large full runs, or opt into unlimited research caps explicitly with
+`RNSR_PROFILE=research` (or setting any cap to `0`). In-flight requests can
+still add cost once admitted.
 
-Individual provider calls and code cells retain their operation timeouts.
-With all four query caps disabled, transient root-request failures retry
-until success or cancellation; terminal provider errors still end in error.
-The former defaults of 20 iterations, 300 sub-calls, 600 seconds and $2 per
-question describe older runs, not the current default settings.
+Individual provider calls and code cells enforce per-operation timeouts.
+Under bounded defaults, transient root-request failures retry up to
+`RNSR_ROOT_MAX_ATTEMPTS=3` times; under `RNSR_PROFILE=research` (all four
+query caps at `0`), transient failures retry until success or cancellation.
+Terminal provider errors always end in error.
 
 ## 5. Resume semantics (crashes are cheap)
 

@@ -2,7 +2,9 @@
 
 Validation thresholds trace to the design spec (docdb-rlm-design-spec.md)
 §3.3, chunking to §3.4, coercion to §3.2, batching to §4.1, and search-ladder
-bounds to §5. Query budgets are opt-in: zero means unlimited.
+bounds to §5. Query and run budgets are bounded by default; set a cap to 0
+or select ``Settings.research()`` / ``RNSR_PROFILE=research`` for unlimited
+research runs.
 
 Environment variables (see .env.example) override defaults via
 ``Settings.from_env()``. Model roles resolve per provider in
@@ -16,7 +18,7 @@ import os
 import warnings
 from dataclasses import dataclass, field, fields
 from pathlib import Path
-from typing import Literal, get_type_hints
+from typing import Any, Literal, get_type_hints
 
 from dotenv import load_dotenv
 from pydantic import TypeAdapter
@@ -33,11 +35,11 @@ class Settings:
     embed_model: str = ""
     vision_model: str = ""          # empty -> same as sub_model's provider default
 
-    # --- optional query budgets (0 disables each limit) ---
-    max_root_iters: int = 0
-    max_sub_calls: int = 0
-    max_wall_s: float = 0.0
-    max_spend_usd: float = 0.0
+    # --- query budgets (bounded by default; 0 disables a limit) ---
+    max_root_iters: int = 32
+    max_sub_calls: int = 128
+    max_wall_s: float = 600.0
+    max_spend_usd: float = 2.0
     sub_concurrency: int = 16
     cell_timeout_s: float = 120.0   # local cell work; uncapped queries exclude provider waits
     root_timeout_s: float = 120.0   # active provider call, excluding governor queue
@@ -87,10 +89,10 @@ class Settings:
     embed_auto_max_chunks: int = 1000
 
     # --- run-level provider governance (rnsr.llm.governor) ---
-    # Optional budgets above cap ONE query; these cap the run. 0 disables a limit.
-    max_in_flight_requests: int = 24     # concurrent provider requests, all roles
-    max_requests_per_minute: int = 0     # sliding-window RPM ceiling
-    run_spend_ceiling_usd: float = 0.0   # aggregate USD before calls are refused
+    # Budgets above cap ONE query; these cap the run. 0 disables a limit.
+    max_in_flight_requests: int = 8      # concurrent provider requests, all roles
+    max_requests_per_minute: int = 120   # sliding-window RPM ceiling
+    run_spend_ceiling_usd: float = 25.0  # aggregate USD before calls are refused
 
     # --- trajectory data protection (rnsr.harness.trajectory) ---
     # Trajectories quote client documents verbatim. 'full' keeps the complete
@@ -156,6 +158,12 @@ class Settings:
     service_corpus_root: Path | None = None
     service_max_jobs: int = 200
 
+    # --- routing ---
+    # auto: route clean, small lookup workloads to lean REPL + parent quote
+    # verification, reserving full DocDB certificates/review for computed,
+    # scanned, tabular, or >100k-token workloads. 'docdb' or 'lean' pins mode.
+    routing_mode: Literal["auto", "docdb", "lean"] = "auto"
+
     # --- misc ---
     llm_seed: int = 42
     run_dir: Path = field(default_factory=lambda: Path("runs"))
@@ -186,15 +194,33 @@ class Settings:
             raise ValueError("claim_review_certificate_policy must be 'skip', 'scope_only' or 'full'")
 
     @classmethod
-    def production(cls, **overrides) -> Settings:
-        """A bounded deployment preset; explicit overrides remain authoritative.
+    def research(cls, **overrides) -> Settings:
+        """Unlimited query/run caps for interactive research and ablations.
 
-        Caps are starting points to tune for the workload. They bound a query
-        (scaled for batches) and the process lifetime, not a monthly account bill.
-        Redacted trajectories retain operational events for thirty days.
+        Individual provider calls and code cells still enforce per-operation
+        timeouts. Explicit overrides remain authoritative.
+        """
+        values: dict[str, Any] = {
+            "max_root_iters": 0,
+            "max_sub_calls": 0,
+            "max_wall_s": 0.0,
+            "max_spend_usd": 0.0,
+            "max_in_flight_requests": 24,
+            "max_requests_per_minute": 0,
+            "run_spend_ceiling_usd": 0.0,
+        }
+        values.update(overrides)
+        return cls(**values)
+
+    @classmethod
+    def production(cls, **overrides) -> Settings:
+        """A hardened deployment preset; explicit overrides remain authoritative.
+
+        Builds on the bounded default caps with redacted trajectories retained
+        for thirty days, JSON logging, and narrower service/sub concurrency.
         Encryption remains an explicit key-management choice.
         """
-        values = {
+        values: dict[str, Any] = {
             "max_root_iters": 32,
             "max_sub_calls": 128,
             "max_wall_s": 600.0,
@@ -216,9 +242,11 @@ class Settings:
         """Build Settings from environment, loading .env if present.
 
         Fields map to RNSR_<UPPER_NAME> using their resolved type annotations.
-        RNSR_PROFILE=production selects the bounded preset before field overrides;
-        the default research profile preserves the unlimited query defaults.
-        LLM_PROVIDER is deprecated and will be removed in version 2.0.
+        The default profile uses bounded query/run caps; ``RNSR_PROFILE=research``
+        opts into unlimited caps, and ``RNSR_PROFILE=production`` adds redacted
+        trajectories, retention, and JSON logging. Explicit ``RNSR_*`` values
+        override the chosen profile. LLM_PROVIDER is deprecated and will be
+        removed in version 2.0.
         """
         load_dotenv(dotenv_path or Path(".env"), override=False)
         kwargs: dict = {}
@@ -235,6 +263,10 @@ class Settings:
                               "Compatibility ends in version 2.0.",
                               DeprecationWarning, stacklevel=2)
                 kwargs["provider"] = legacy
-        profile = TypeAdapter(Literal["research", "production"]).validate_python(
-            os.environ.get("RNSR_PROFILE") or "research")
-        return cls.production(**kwargs) if profile == "production" else cls(**kwargs)
+        profile: str = TypeAdapter(Literal["default", "research", "production"]).validate_python(
+            os.environ.get("RNSR_PROFILE") or "default")
+        if profile == "production":
+            return cls.production(**kwargs)
+        if profile == "research":
+            return cls.research(**kwargs)
+        return cls(**kwargs)

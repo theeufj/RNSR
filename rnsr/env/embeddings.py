@@ -74,15 +74,48 @@ class EmbeddingStore:
         ).fetchone())
 
     def ensure(self, embed_fn, model: str, *, batch: int = 64) -> dict:
-        """Embed all chunks not yet cached; write int8 + fp32 back. embed_fn:
-        list[str] -> list[list[float]] (sync; the child RPCs to the parent)."""
+        """Embed all chunks not yet cached for ``model``; write int8 + fp32 back.
+
+        embed_fn: list[str] -> list[list[float]] (sync; the child RPCs to the parent).
+        Tracks per-chunk text digests so corpus replacements or model changes
+        automatically refresh stale vectors without mutating the source DB.
+        """
+        import hashlib
+
         chunks = self.source.execute(
             "SELECT chunk_id, text FROM chunks ORDER BY chunk_id"
         ).fetchall()
+        digests = {
+            cid: hashlib.sha256((text or "").encode("utf-8", "surrogatepass")).hexdigest()
+            for cid, text in chunks
+        }
         have: set[int] = set()
         if self.ready():
-            have = {r[0] for r in self.conn.execute(
-                "SELECT chunk_id FROM vec_chunks_fp32")}
+            meta_row = self.conn.execute(
+                "SELECT value FROM manifest WHERE key = 'rung4_meta'"
+            ).fetchone()
+            cached_model = json.loads(meta_row[0]).get("model") if meta_row else None
+            if cached_model and cached_model != model:
+                self.conn.execute("DROP TABLE IF EXISTS vec_chunks")
+                self.conn.execute("DROP TABLE IF EXISTS vec_chunks_fp32")
+                self.conn.execute("DROP TABLE IF EXISTS vec_chunk_digests")
+            else:
+                has_digests = bool(self.conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE name = 'vec_chunk_digests'"
+                ).fetchone())
+                if has_digests:
+                    stored = dict(self.conn.execute(
+                        "SELECT chunk_id, text_sha256 FROM vec_chunk_digests"
+                    ).fetchall())
+                    stale = [cid for cid, sha in stored.items() if digests.get(cid) != sha]
+                    for cid in stale:
+                        self.conn.execute("DELETE FROM vec_chunks WHERE chunk_id = ?", (cid,))
+                        self.conn.execute("DELETE FROM vec_chunks_fp32 WHERE chunk_id = ?", (cid,))
+                        self.conn.execute("DELETE FROM vec_chunk_digests WHERE chunk_id = ?", (cid,))
+                    have = {cid for cid, sha in stored.items() if digests.get(cid) == sha}
+                else:
+                    have = {r[0] for r in self.conn.execute(
+                        "SELECT chunk_id FROM vec_chunks_fp32")}
         todo = [(cid, text) for cid, text in chunks if cid not in have]
         if not todo:
             return {"embedded": 0, "cached": len(have), "model": model}
@@ -98,6 +131,10 @@ class EmbeddingStore:
                 "CREATE TABLE vec_chunks_fp32 ("
                 "chunk_id INTEGER PRIMARY KEY, embedding BLOB NOT NULL)"
             )
+            self.conn.execute(
+                "CREATE TABLE IF NOT EXISTS vec_chunk_digests ("
+                "chunk_id INTEGER PRIMARY KEY, text_sha256 TEXT NOT NULL)"
+            )
             # Metadata has one owner. Private caches keep the same manifest
             # shape without modifying the read-only source artifact.
             self.conn.execute("CREATE TABLE IF NOT EXISTS manifest (key TEXT PRIMARY KEY, value TEXT)")
@@ -106,6 +143,11 @@ class EmbeddingStore:
                 "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                 (json.dumps({"model": model, "dim": dim,
                              "quantization": self.quantizer.name}),))
+        else:
+            self.conn.execute(
+                "CREATE TABLE IF NOT EXISTS vec_chunk_digests ("
+                "chunk_id INTEGER PRIMARY KEY, text_sha256 TEXT NOT NULL)"
+            )
 
         done = 0
         vectors = [first]
@@ -118,10 +160,12 @@ class EmbeddingStore:
         arr = np.stack(vectors)
         int8_blobs = self.quantizer.quantize(arr)
         for cid, v, qb in zip(pending_ids, arr, int8_blobs, strict=True):
-            self.conn.execute("INSERT INTO vec_chunks VALUES (?, vec_int8(?))",
+            self.conn.execute("INSERT OR REPLACE INTO vec_chunks VALUES (?, vec_int8(?))",
                               (cid, qb))
-            self.conn.execute("INSERT INTO vec_chunks_fp32 VALUES (?, ?)",
+            self.conn.execute("INSERT OR REPLACE INTO vec_chunks_fp32 VALUES (?, ?)",
                               (cid, struct.pack(f"{len(v)}f", *v)))
+            self.conn.execute("INSERT OR REPLACE INTO vec_chunk_digests VALUES (?, ?)",
+                              (cid, digests[cid]))
             done += 1
         self.conn.commit()
         return {"embedded": done, "cached": len(have), "model": model, "dim": dim}

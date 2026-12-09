@@ -121,7 +121,7 @@ class TestModelValidation:
         from rnsr.llm import validate
 
         class FakeResolved:
-            model = "claude-sonnet-4-5"
+            model = "claude-sonnet-5-5"
 
             class client:
                 provider = "anthropic"
@@ -131,11 +131,20 @@ class TestModelValidation:
                 return FakeResolved()
 
         async def fake_list(client, provider):
-            return {"claude-sonnet-4-5-20260514"}
+            return {"claude-sonnet-5-5-20260928"}
 
         monkeypatch.setattr(validate, "_list_models", fake_list)
         findings = await validate.check_models_live(FakeRouter(), roles=("root",))
         assert findings == []
+
+    def test_matches_rejects_reverse_prefix_and_partial_token_typos(self):
+        from rnsr.llm.validate import _matches
+
+        assert not _matches("gpt-5.6-tera", {"gpt-5", "gpt-5.6-terra"})
+        assert not _matches("gpt-5.6-sol-typo", {"gpt-5.6-sol"})
+        assert not _matches("claude-sonnet-5", {"claude-sonnet-55"})
+        assert _matches("claude-sonnet-5-5", {"claude-sonnet-5-5-20260928"})
+        assert _matches("gpt-6.2-sol", {"gpt-6.2-sol"})
 
 
 class TestBatch:
@@ -210,20 +219,42 @@ class TestOpenAIClient:
         return create
 
     async def test_reasoning_models_omit_sampling_params(self, monkeypatch):
-        # gpt-5.x rejects temperature != 1 with 400 unsupported_value; the
-        # client must not send temperature/seed at all (seen live: every
-        # OpenAI root call failed until these were stripped)
+        # gpt-5.x and gpt-6.x reject temperature != 1 with 400 unsupported_value
         from rnsr.llm.openai_client import OpenAIClient
 
         client = OpenAIClient(api_key="sk-test")
         captured: dict = {}
         monkeypatch.setattr(client._client.chat.completions, "create",
                             self._fake_create(captured))
-        await client.complete("hi", model="gpt-5.6-terra",
-                              temperature=0.0, seed=42)
-        assert "temperature" not in captured
-        assert "seed" not in captured
-        assert captured["max_completion_tokens"] == 4096
+        for model in ("gpt-5.6-terra", "gpt-6.2-sol", "gpt-6-luna"):
+            await client.complete("hi", model=model, temperature=0.0, seed=42)
+            assert "temperature" not in captured
+            assert "seed" not in captured
+            assert captured["max_completion_tokens"] == 4096
+
+    async def test_cached_tokens_priced_from_prompt_details(self, monkeypatch):
+        from types import SimpleNamespace
+
+        from rnsr.llm.openai_client import OpenAIClient
+
+        client = OpenAIClient(api_key="sk-test")
+
+        async def create(**kwargs):
+            return SimpleNamespace(
+                usage=SimpleNamespace(
+                    prompt_tokens=100_000,
+                    completion_tokens=1_000,
+                    prompt_tokens_details=SimpleNamespace(cached_tokens=80_000),
+                ),
+                choices=[SimpleNamespace(message=SimpleNamespace(content="ok"))],
+            )
+
+        monkeypatch.setattr(client._client.chat.completions, "create", create)
+        resp = await client.complete("hi", model="gpt-6.2-sol")
+        assert resp.usage.input_tokens == 100_000
+        assert resp.usage.cache_read_tokens == 80_000
+        # 20k uncached @ $2 + 80k cached @ $0.10 + 1k out @ $10 = $0.04 + $0.008 + $0.01
+        assert resp.usage.cost_usd == pytest.approx(0.058)
 
     async def test_non_reasoning_models_keep_sampling_params(self, monkeypatch):
         from rnsr.llm.openai_client import OpenAIClient

@@ -540,10 +540,10 @@ class TestBatchHelpers:
         assert scaled.max_spend_usd == 9.0
         assert scale_budgets(s, 1) is s
 
-    def test_scale_preserves_uncapped_defaults(self):
+    def test_scale_preserves_uncapped_research_preset(self):
         from rnsr.harness.loop import scale_budgets
 
-        scaled = scale_budgets(Settings(), 8)
+        scaled = scale_budgets(Settings.research(), 8)
         assert BudgetLedger.from_settings(scaled).uncapped
 
     def test_coerce_batch_parses_dict_and_json_string(self):
@@ -558,7 +558,19 @@ class TestBatchHelpers:
 
 def test_docdb_system_prompt_renders():
     # regression: stray {braces} in prompt text break .format at runtime
+    from rnsr.harness.playbook import Playbook
     from rnsr.harness.prompts.base import render_system
 
     s = render_system("docdb", manifest={"tables": [{"table_name": "t_x_001"}]})
-    assert "t_x_001" in s and "Reconcile against stated aggregates" in s
+    assert "t_x_001" in s and "table_groups" in s
+    fin = render_system("docdb", manifest={"tables": [{"table_name": "t_x_001"}]},
+                        playbook=Playbook(addons=["financial"]))
+    assert "Reconcile against stated aggregates" in fin
+
+
+def test_rubric_asks_for_verdict_first_and_specific_labels_first():
+    from rnsr.harness.prompts.base import render_system
+
+    text = render_system("docdb")
+    assert "give the verdict first" in text
+    assert "most specific label to the most general" in text and "last resort" in text

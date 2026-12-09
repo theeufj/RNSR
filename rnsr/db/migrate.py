@@ -79,13 +79,16 @@ def _rebuild_cells(conn):
                 continue
             value_col = schema.quote_ident(col.name)
             raw_col = schema.quote_ident(col.raw_col or col.name)
-            rows = conn.execute(f"SELECT rowid,{value_col},{raw_col} "
+            rows = conn.execute(f"SELECT rowid,{value_col},{raw_col},_row_kind "
                                 f"FROM {schema.quote_ident(table)}").fetchall()
-            conn.executemany("INSERT INTO cells VALUES (?,?,?,?,?,?)", [
-                (doc_id, table, rid, col.name,
-                 None if text is None else str(text).lower(),
-                 value if col.raw_col is not None else None)
-                for rid, value, text in rows if value is not None or text is not None])
+            conn.executemany(
+                "INSERT INTO cells (doc_id, table_name, row_idx, col_name, text_value, num_value, row_kind) "
+                "VALUES (?,?,?,?,?,?,?)", [
+                    (doc_id, table, rid, col.name,
+                     None if text is None else str(text).lower(),
+                     value if col.raw_col is not None else None,
+                     row_kind or "data")
+                    for rid, value, text, row_kind in rows if value is not None or text is not None])
 
 
 def migrate_artifact(path: str | Path) -> dict:

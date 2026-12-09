@@ -6,7 +6,8 @@ from rnsr.env.evidence import SourceContext
 
 
 def classification_final(conn, table: str, column: str, operation: str, labels=None,
-                         *, cancelled=lambda: False):
+                         *, annotation_version: str | None = None,
+                         cancelled=lambda: False):
     if not all(isinstance(value, str) and value for value in (table, column, operation)):
         raise ValueError('aggregate table, column and operation must be nonempty strings')
     if cancelled():
@@ -17,7 +18,9 @@ def classification_final(conn, table: str, column: str, operation: str, labels=N
     if own_snapshot:
         conn.execute('BEGIN')
     try:
-        result = _classification_final(conn, table, column, operation, labels, cancelled=cancelled)
+        result = _classification_final(conn, table, column, operation, labels,
+                                       annotation_version=annotation_version,
+                                       cancelled=cancelled)
         if cancelled():
             raise TimeoutError('classification aggregate cancelled')
         return result
@@ -27,8 +30,11 @@ def classification_final(conn, table: str, column: str, operation: str, labels=N
 
 
 def _classification_final(conn, table: str, column: str, operation: str, labels,
-                          *, cancelled):
-    proof = Annotator(conn, None, cancelled=cancelled).classification_counts(table, column)
+                          *, annotation_version: str | None = None, cancelled):
+    annotator = Annotator(conn, None, cancelled=cancelled)
+    proof = (annotator.classification_counts(table, column, annotation_version=annotation_version)
+             if annotation_version is not None
+             else annotator.classification_counts(table, column))
     counts = proof['counts']
     if labels is None:
         labels = []

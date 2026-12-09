@@ -15,6 +15,7 @@ import json
 import re
 import time
 from decimal import Decimal, InvalidOperation
+from typing import Any
 
 from rnsr.answer_semantics import NOT_FOUND, normalize_label
 from rnsr.errors import BudgetExhausted, PermanentProviderError
@@ -338,7 +339,7 @@ def _bound_sources(records: list[dict]) -> list[dict]:
     intermediates = [r for r in calcs if r not in roots]
     calc_summary = None
     if len(calcs) > MAX_SOURCE_RECORDS:
-        ops = {}
+        ops: dict[Any, int] = {}
         for r in intermediates:
             ops[r.get("operation")] = ops.get(r.get("operation"), 0) + 1
         calc_summary = {"kind": "calculation_summary", "n_intermediate": len(intermediates),
@@ -354,12 +355,12 @@ def _bound_sources(records: list[dict]) -> list[dict]:
         with contextlib.suppress(InvalidOperation, ValueError, TypeError):
             values.append(Decimal(str(r.get("value"))))
     src = [r.get("source") or {} for r in sources]
-    documents = sorted({s.get("doc_id") for s in src if s.get("doc_id")})
-    tables = sorted({s.get("table") for s in src if s.get("table")})
+    documents = sorted({str(s.get("doc_id")) for s in src if s.get("doc_id")})
+    tables = sorted({str(s.get("table")) for s in src if s.get("table")})
     summary = {"kind": "source_summary", "n_sources": len(sources),
                "n_documents": len(documents), "documents": documents[:MAX_SOURCE_RECORDS],
                "n_tables": len(tables), "tables": tables[:MAX_SOURCE_RECORDS],
-               "columns": sorted({s.get("column") for s in src if s.get("column")}),
+               "columns": sorted({str(s.get("column")) for s in src if s.get("column")}),
                "values_min": str(min(values)) if values else None,
                "values_max": str(max(values)) if values else None,
                "values_sum": str(sum(values)) if values else None,
@@ -423,6 +424,7 @@ def candidate_key(final: dict, question: tuple[str, str], *, batch: bool,
     qid, text = question
     value = (final.get("value") or {}).get(qid) if batch else final.get("value")
     report = (final.get("verification") or {}).get(qid) if batch else final.get("verification")
+    source: Any
     try:
         evidence, truncated = _evidence(report, "f0")
         proof = _proof(report, "f0")
@@ -515,7 +517,7 @@ def _parse_reply(text: str, fields: list[dict]) -> tuple[dict, dict]:
             needed = {r["requirement_id"] for r in requirements}
             valid = (isinstance(checks, list) and len(checks) == len(needed)
                      and all(isinstance(c, dict) for c in checks))
-            if valid:
+            if valid and isinstance(checks, list):
                 valid = {c.get("requirement_id") for c in checks} == needed
                 for check in checks:
                     evidence_ids = check.get("evidence_ids")
@@ -534,13 +536,13 @@ def _parse_reply(text: str, fields: list[dict]) -> tuple[dict, dict]:
             resolution = row.get("objection_resolution")
             resolved = _resolves_objection(resolution, objection, expected[fid]["evidence"])
             outcome.update(objection_id=objection["objection_id"], objection_resolved=resolved)
-            if not resolved:
+            if not resolved or not isinstance(resolution, dict):
                 outcome.update(verdict="insufficient", reason_code="unresolved_reviewer_disagreement")
                 reason = ("The adjudicator did not resolve this prior objection with specific source evidence: "
                           + objection["reason"] + " Adjudicator assessment: " + reason)
             else:
                 outcome["resolution_sha256"] = _digest(resolution)
-                reason += " Objection resolution: " + resolution["explanation"]
+                reason += " Objection resolution: " + str(resolution["explanation"])
         outcomes[fid] = outcome
         # Preserve the exact first objection for adjudication. Transport output
         # is already bounded; repair observations independently limit display.
@@ -587,6 +589,7 @@ async def review_final(
     phase: str = "review",
     prior_objections: dict[str, dict] | None = None,
     certificate_policy: str = "scope_only",
+    domain_rubrics: list[str] | tuple[str, ...] | None = None,
 ) -> dict:
     """Return a trajectory event payload; make at most one provider call.
 
@@ -597,12 +600,14 @@ async def review_final(
     redaction applies. Digests bind metadata to exact answers and questions.
     """
     started = time.monotonic()
-    event = {"advisory": False, "phase": phase,
-             "scope": "provided_verified_evidence_only",
-             "prompt_version": PROMPT_VERSION, "model": model,
-             "provider": getattr(client, "provider", "unknown"),
-             "attempted": False, "fields": [], "usage": None}
-    fields = []
+    event: dict[str, Any] = {
+        "advisory": False, "phase": phase,
+        "scope": "provided_verified_evidence_only",
+        "prompt_version": PROMPT_VERSION, "model": model,
+        "provider": getattr(client, "provider", "unknown"),
+        "attempted": False, "fields": [], "usage": None,
+    }
+    fields: list[dict[str, Any]] = []
     definitions = category_definitions or ""
     if not questions or not isinstance(definitions, str):
         event.update(status="skipped", reason_code="invalid_task")
@@ -616,7 +621,7 @@ async def review_final(
     for index, (qid, question) in enumerate(questions):
         answer = values.get(qid)
         fid = f"f{index}"
-        record = {"field_id": fid, "qid_sha256": _digest(qid),
+        record: dict[str, Any] = {"field_id": fid, "qid_sha256": _digest(qid),
                   "question_sha256": _digest(question), "answer_sha256": _digest(answer),
                   "status": "skipped", "verdict": None}
         event["fields"].append(record)
@@ -632,7 +637,7 @@ async def review_final(
                 or len(definitions) > MAX_DEFINITION_CHARS):
             record["reason_code"] = "input_limit"
             continue
-        requirements = extract_requirements(question, definitions)
+        requirements = extract_requirements(question, definitions, domain_rubrics=domain_rubrics)
         report = reports.get(qid)
         # Absence still needs source-coverage review, but cannot manufacture a
         # certificate for a missing dataset. Exact tokens only: a prefix such as
@@ -667,9 +672,11 @@ async def review_final(
             record.update(status="reviewed", verdict="insufficient",
                           reason_code="no_verified_evidence")
             continue
-        candidate = {"field_id": fid, "question": question, "answer": answer_text,
-                     "evidence": evidence, "evidence_truncated": truncated,
-                     "requirements": requirements}
+        candidate: dict[str, Any] = {
+            "field_id": fid, "question": question, "answer": answer_text,
+            "evidence": evidence, "evidence_truncated": truncated,
+            "requirements": requirements,
+        }
         certificate = _parent_certificate(evidence) if certificate_policy in ("scope_only", "skip") else None
         if certificate:
             record["certificate"] = {k: certificate[k] for k in ("kind", "evidence_id", "operation", "n_rows")}
@@ -771,13 +778,14 @@ class ReviewGate:
                     client: LLMClient, model: str, adjudicator: LLMClient,
                     adjudicator_model: str, ledger: BudgetLedger,
                     category_definitions: str | None = None, seed: int | None = None,
-                    certificate_policy: str = "scope_only") -> dict:
+                    certificate_policy: str = "scope_only",
+                    domain_rubrics: list[str] | tuple[str, ...] | None = None) -> dict:
         by_qid = {_digest(qid): (qid, text) for qid, text in questions}
         keys = {_digest(qid): candidate_key(final, (qid, text), batch=batch,
                                            category_definitions=category_definitions)
                 for qid, text in questions}
         outcomes, events = {}, []
-        groups = {"review": [], "adjudication": []}
+        groups: dict[str, list[tuple[str, str]]] = {"review": [], "adjudication": []}
         for qhash, task in by_qid.items():
             previous = self._decisions.get(keys[qhash])
             if previous and (previous["field"]["verdict"] == "supported"
@@ -806,7 +814,8 @@ class ReviewGate:
                 model=adjudicator_model if phase == "adjudication" else model,
                 ledger=ledger, category_definitions=category_definitions,
                 seed=seed, phase=phase, prior_objections=objections,
-                certificate_policy=certificate_policy)
+                certificate_policy=certificate_policy,
+                domain_rubrics=domain_rubrics)
             events.append(result)
             retry = []
             for record in result.get("fields", []):

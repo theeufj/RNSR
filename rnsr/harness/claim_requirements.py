@@ -106,22 +106,49 @@ def requires_classification_proof(question: str, category_definitions: str | Non
                                            r"(?!\w)", text) for label in labels if label.strip()))
 
 
-def extract_requirements(question: str, category_definitions: str | None = None) -> dict:
-    """Produce bounded review criteria solely from the caller's task wording."""
+# Domain-specific review rubrics, selectable via Playbook.review_rubrics.
+# Kept out of core generic policy so non-contract/non-financial workloads do
+# not inherit benchmark-specific clause definitions unless opted in.
+DOMAIN_RUBRICS: dict[str, tuple[tuple[str, dict], ...]] = {
+    "contracts": (
+        ("price", _PRICE),
+        ("exclusive", _EXCLUSIVE),
+        ("unlimited", _UNLIMITED),
+    ),
+    "financial": (
+        ("direction", _DIRECTION),
+    ),
+}
+
+
+def extract_requirements(
+    question: str,
+    category_definitions: str | None = None,
+    *,
+    domain_rubrics: list[str] | tuple[str, ...] | None = None,
+) -> dict:
+    """Produce bounded review criteria solely from the caller's task wording.
+
+    ``domain_rubrics`` selects which domain rule packs apply (e.g.
+    ``['contracts']``, ``['financial']``, or ``[]`` for strictly generic review).
+    ``None`` retains all registered rubrics for direct backward compatibility.
+    """
+    active = set(DOMAIN_RUBRICS if domain_rubrics is None else domain_rubrics)
     text = " ".join(question.casefold().split())
     amount = bool(re.search(r"\b(?:by how much|how much|what (?:was|is|were|are) the (?:amount|percentage|ratio)|calculate|compute|quantify)\b", text))
     direction = bool(re.search(
         r"\b(?:increas(?:e|ed|ing) or decreas(?:e|ed|ing)|decreas(?:e|ed) or increas(?:e|ed)|"
         r"higher or lower|rose or fell|risen or fallen|increase versus decrease|direction)\b", text))
     checks = []
-    if re.search(r"\bprice restrictions?\b|\brestriction\w* on\b.{0,90}\b(?:raise|reduce|change)\b.{0,35}\bprices?\b", text):
-        checks.append(dict(_PRICE))
-    if re.search(r"\bexclusivity\b|\bexclusive dealing\b|\bexclusive counterparty\b|\bsole[- ]source\b", text):
-        checks.append(dict(_EXCLUSIVE))
-    if (re.search(r"\bunlimited\b|\ball[- /]you[- ]can[- ]eat\b|\benterprise\b", text)
-            and re.search(r"\bli[cs]en[cs]e\b|\blicen[cs]ing\b", text)):
-        checks.append(dict(_UNLIMITED))
-    if direction and not amount:
+    if "contracts" in active:
+        if re.search(r"\bprice restrictions?\b|\brestriction\w* on\b.{0,90}\b(?:raise|reduce|change)\b.{0,35}\bprices?\b", text):
+            checks.append(dict(_PRICE))
+        if re.search(r"\bexclusivity\b|\bexclusive dealing\b|\bexclusive counterparty\b|\bsole[- ]source\b", text):
+            checks.append(dict(_EXCLUSIVE))
+        if (re.search(r"\bunlimited\b|\ball[- /]you[- ]can[- ]eat\b|\benterprise\b", text)
+                and re.search(r"\bli[cs]en[cs]e\b|\blicen[cs]ing\b", text)):
+            checks.append(dict(_UNLIMITED))
+    if "financial" in active and direction and not amount:
         checks.append(dict(_DIRECTION))
     years = list(dict.fromkeys(re.findall(r"\b(?:19|20)\d{2}\b|(?<=fy)(?:19|20)\d{2}\b", text)))
     quarter = bool(re.search(r"\bquarter\b|\bq[1-4]\b", text))

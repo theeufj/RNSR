@@ -372,6 +372,41 @@ FINAL_BATCH({'q1': 'x'}, calcs={'q1': {'id': agg['id'], 'template': 'Mean amount
         assert not bad.ok and 'numeric answer literals' in bad.error
 
 
+def test_aggregate_supports_mixed_table_rows_and_prose_text_spans(registry, arithmetic_corpus):
+    text = registry.conn.execute("SELECT text FROM doc_text WHERE doc_id='report' ORDER BY page").fetchall()
+    full = "".join(r[0] for r in text)
+    needle = "100"
+    pos = full.index(needle)
+    # 1) selection_sql over cells WHERE row_kind='data' + controller text_spans
+    mixed = registry.aggregate(
+        'sum',
+        selection_sql="SELECT DISTINCT table_name, row_idx, col_name FROM cells "
+                      "WHERE col_name='amount' AND row_kind='data' AND row_idx <= 2",
+        text_spans=[{'doc_id': 'report', 'char_start': pos, 'char_end': pos + len(needle)}],
+    )
+    assert mixed['value'] == '450.0'
+    assert mixed['n_rows'] == 3 and mixed['n_text_spans'] == 1
+    assert mixed['selection_executed_by'] == 'mixed'
+    val, rep = registry.resolve_final(mixed['id'], mixed['value'])
+    assert val == '450.0' and rep['passed']
+
+    # 2) single 4-column parent-executed UNION ALL SQL mixing cells and text spans
+    union_sql = (
+        "SELECT 'cell', 't_report_001', rowid, 'amount' FROM t_report_001 WHERE rowid <= 2 "
+        f"UNION ALL SELECT 'text', 'report', {pos}, {pos + len(needle)}"
+    )
+    parent_mixed = registry.aggregate('sum', selection_sql=union_sql)
+    assert parent_mixed['value'] == '450.0' and parent_mixed['selection_executed_by'] == 'parent'
+
+
+async def test_table_groups_clusters_tables_by_schema(arithmetic_corpus):
+    async with SandboxedRepl() as sandbox:
+        await sandbox.start(mode='docdb', corpus_db=str(arithmetic_corpus))
+        cell = await sandbox.exec_cell("gs = table_groups()\nprint(len(gs), gs[0]['n_tables'])")
+        assert cell.ok, cell.error
+        assert cell.stdout.strip() == "1 1"
+
+
 def test_final_calc_presents_bounded_precision(registry):
     from rnsr.env.calculations import present
 

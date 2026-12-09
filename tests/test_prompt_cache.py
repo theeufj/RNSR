@@ -100,10 +100,19 @@ class TestAnthropicCacheControl:
 
 
 class TestCachePricing:
+    def test_long_context_tiers_scale_rates(self):
+        # Haiku 5.5: <=100k input is $0.10/$0.50; >100k input is 5x ($0.50/$2.50).
+        assert compute_cost("claude-haiku-5-5", 100_000, 10_000) == pytest.approx(0.015)
+        assert compute_cost("claude-haiku-5-5", 100_001, 10_000) == pytest.approx(
+            (100_001 * 0.50 + 10_000 * 2.50) / 1_000_000)
+        # GPT-6.2 Sol: >272k input doubles input/cache and 1.5x output.
+        assert compute_cost("gpt-6.2-sol", 300_000, 10_000) == pytest.approx(
+            (300_000 * 4.0 + 10_000 * 15.0) / 1_000_000)
+
     def test_multipliers_default_and_per_model(self):
         # Standard models: 0.1x reads, 1.25x writes on the base input price.
-        assert compute_cost("claude-haiku-5-5", 0, 0, cache_read_tokens=1_000_000) == pytest.approx(0.01)
-        assert compute_cost("claude-haiku-5-5", 0, 0, cache_write_tokens=1_000_000) == pytest.approx(0.125)
+        assert compute_cost("claude-haiku-5-5", 0, 0, cache_read_tokens=100_000) == pytest.approx(0.001)
+        assert compute_cost("claude-haiku-5-5", 0, 0, cache_write_tokens=100_000) == pytest.approx(0.0125)
         # Sonnet 5.5 reads at 0.05x (pricing page 2026-10-07).
         assert compute_cost("claude-sonnet-5-5", 0, 0, cache_read_tokens=1_000_000) == pytest.approx(0.10)
         assert compute_cost("claude-sonnet-5-5", 0, 0, cache_write_tokens=1_000_000) == pytest.approx(2.50)

@@ -19,9 +19,17 @@ from rnsr.ingest.transcription import merge_transcriptions
 from rnsr.ingest.writer import write_document
 
 
-def _write_docs(conn, parsed_ok, config, *, prose_checker=None) -> int:
+def _write_docs(conn, parsed_ok, config, *, prose_checker=None, vision=None) -> int:
+    from rnsr.ingest.pipeline import _extract_best_table
+
     for src, parsed in parsed_ok:
-        write_document(conn, src, parsed, config, prose_checker=prose_checker)
+        select_table = (
+            (lambda raw, page_texts, src=src: _extract_best_table(
+                src, raw, config, prose_checker, vision, page_texts))
+            if (prose_checker is not None or vision is not None) else None
+        )
+        write_document(conn, src, parsed, config, prose_checker=prose_checker,
+                       select_table=select_table)
     return len(parsed_ok)
 
 
@@ -68,8 +76,13 @@ def _finish(corpus, config, kind, sources, count, extra_health):
 
 
 def append(sources, corpus_db, *, config: Settings | None = None,
-           parse=parse_any, transcriber=None, kind: str = "append") -> dict:
-    """Append whole documents and freeze changes in a single durable commit."""
+           parse=parse_any, transcriber=None, prose_checker=None, vision=None,
+           kind: str = "append") -> dict:
+    """Append whole documents and freeze changes in a single durable commit.
+
+    Parsing and VLM transcription run outside any write transaction so other
+    readers/writers are never blocked across PDF/network I/O.
+    """
     from rnsr.ingest.pipeline import ingest as run_ingest
 
     sources = [Path(s) for s in (sources if isinstance(sources, (list, tuple)) else [sources])]
@@ -77,24 +90,42 @@ def append(sources, corpus_db, *, config: Settings | None = None,
     config = config or Settings()
     if not corpus_db.exists():
         report = run_ingest(sources, corpus_db, config=config, parse=parse,
+                            prose_checker=prose_checker, vision=vision,
                             transcriber=transcriber)
         return {"kind": "create", "new_docs": len(report.documents),
                 "out_db": str(corpus_db), "parse_failed": report.parse_failed}
+    # Snapshot existing identities without holding a write lock during parsing.
+    with CorpusDB(corpus_db, mode="ro") as ro:
+        schema.validate_frozen(ro.conn)
+        existing_shas = {r[0] for r in ro.conn.execute("SELECT sha256 FROM documents") if r[0]}
+        existing_content = {r[0] for r in ro.conn.execute(
+            "SELECT content_sha256 FROM documents") if r[0]}
+        seen_ids = {r[0] for r in ro.conn.execute("SELECT doc_id FROM documents")}
+
+    parsed, extras, failures = _parse_new(
+        sources, parse, seen_ids, existing_shas, existing_content, transcriber)
+    if failures and not parsed:
+        raise RuntimeError(f"all new documents failed to parse: {failures}")
+
     with CorpusDB(corpus_db, mode="rw") as corpus:
         conn = corpus.conn
         schema.validate_frozen(conn)
         conn.execute("BEGIN IMMEDIATE")
         try:
-            existing_shas = {r[0] for r in conn.execute("SELECT sha256 FROM documents") if r[0]}
-            existing_content = {r[0] for r in conn.execute(
+            # Re-verify against any concurrent writer that committed during parse.
+            cur_shas = {r[0] for r in conn.execute("SELECT sha256 FROM documents") if r[0]}
+            cur_content = {r[0] for r in conn.execute(
                 "SELECT content_sha256 FROM documents") if r[0]}
-            seen_ids = {r[0] for r in conn.execute("SELECT doc_id FROM documents")}
-            parsed, extras, failures = _parse_new(
-                sources, parse, seen_ids, existing_shas, existing_content, transcriber)
-            if failures and not parsed:
-                raise RuntimeError(f"all new documents failed to parse: {failures}")
+            cur_ids = {r[0] for r in conn.execute("SELECT doc_id FROM documents")}
+            fresh = [
+                (src, doc) for src, doc in parsed
+                if doc.doc_id not in cur_ids
+                and doc.sha256 not in cur_shas
+                and (doc.content_sha256 or doc.sha256) not in cur_content
+            ]
             schema.unfreeze_corpus(conn)
-            n_new = _write_docs(conn, parsed, config)
+            n_new = _write_docs(conn, fresh, config,
+                                prose_checker=prose_checker, vision=vision)
             from rnsr.ingest.outcomes import record_failure
 
             for failure in failures:
@@ -128,26 +159,34 @@ def delete_document(conn, doc_id: str) -> None:
 
 def replace_document(corpus_db, doc_id: str, source, *,
                      config: Settings | None = None,
-                     parse=parse_any, transcriber=None) -> dict:
+                     parse=parse_any, transcriber=None,
+                     prose_checker=None, vision=None) -> dict:
     """Replace only after parsing succeeds; failures preserve the entire old document."""
     corpus_db, source = Path(corpus_db), Path(source)
     config = config or Settings()
+    with CorpusDB(corpus_db, mode="ro") as ro:
+        schema.validate_frozen(ro.conn)
+        removed = set(_descendants(ro.conn, doc_id))
+        if not removed:
+            raise KeyError(f"unknown doc_id: {doc_id}")
+        seen = {r[0] for r in ro.conn.execute("SELECT doc_id FROM documents")} - removed
+
+    parsed, extras, _ = _parse_new(
+        [source], parse, seen, set(), set(), transcriber, strict=True)
+    if not parsed:
+        raise RuntimeError("replacement did not produce a document")
+
     with CorpusDB(corpus_db, mode="rw") as corpus:
         conn = corpus.conn
         schema.validate_frozen(conn)
         conn.execute("BEGIN IMMEDIATE")
         try:
-            removed = set(_descendants(conn, doc_id))
-            if not removed:
+            if not _descendants(conn, doc_id):
                 raise KeyError(f"unknown doc_id: {doc_id}")
-            seen = {r[0] for r in conn.execute("SELECT doc_id FROM documents")} - removed
-            parsed, extras, _ = _parse_new(
-                [source], parse, seen, set(), set(), transcriber, strict=True)
-            if not parsed:
-                raise RuntimeError("replacement did not produce a document")
             schema.unfreeze_corpus(conn)
             delete_document(conn, doc_id)
-            count = _write_docs(conn, parsed, config)
+            count = _write_docs(conn, parsed, config,
+                                prose_checker=prose_checker, vision=vision)
             _finish(corpus, config, "replace", [source], count, extras)
         except BaseException:
             conn.rollback()

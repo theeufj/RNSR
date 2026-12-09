@@ -16,25 +16,27 @@ from rnsr.llm.base import LLMClient
 
 DEFAULT_MODELS: dict[str, dict[str, str]] = {
     "openai": {
-        # GPT-5.6 tiers (GA 2026-07): terra ~ sonnet-class balance for the
-        # root loop, luna for cheap batched sub calls. gpt-5.2/gpt-5-mini
-        # are deprecated API-side.
-        "root": "gpt-5.6-terra",
-        "sub": "gpt-5.6-luna",
+        # GPT-6 family (verified 2026-12): gpt-6.2-sol balances intelligence
+        # and cost for the root loop, gpt-6-luna handles high-volume sub calls,
+        # and gpt-6.1-terra targets visual reasoning/transcription.
+        "root": "gpt-6.2-sol",
+        "sub": "gpt-6-luna",
         "embed": "text-embedding-3-small",
-        "vision": "gpt-5.6-luna",
+        "vision": "gpt-6.1-terra",
     },
     "anthropic": {
-        "root": "claude-sonnet-4-5",
-        "sub": "claude-haiku-4-5",
+        # Claude 5.5 family (verified 2026-12; claude-sonnet-4-5 retired 2026-11-30).
+        "root": "claude-sonnet-5-5",
+        "sub": "claude-haiku-5-5",
         "embed": "",                      # unsupported; falls through
-        "vision": "claude-haiku-4-5",
+        "vision": "claude-haiku-5-5",
     },
     "gemini": {
-        "root": "gemini-2.5-pro",
-        "sub": "gemini-2.5-flash",
+        # Gemini 3.8/3.5 stable lineup (verified 2026-12).
+        "root": "gemini-3.8-flash",
+        "sub": "gemini-3.5-flash-lite",
         "embed": "gemini-embedding-2",  # latest; multimodal-capable. 00x line retired
-        "vision": "gemini-2.5-flash",
+        "vision": "gemini-3.8-flash",
     },
 }
 
@@ -86,6 +88,7 @@ class Router:
 
     def _client_for(self, provider: str) -> LLMClient:
         if provider not in self._clients:
+            client: LLMClient
             if provider == "openai":
                 from rnsr.llm.openai_client import OpenAIClient
 

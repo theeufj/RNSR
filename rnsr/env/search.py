@@ -15,8 +15,9 @@ import heapq
 import json
 import re
 import sqlite3
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from typing import Literal, NotRequired, TypedDict
+from typing import Any, Literal, NotRequired, TypedDict, cast
 
 from rnsr.db.schema import PROVENANCE_COLUMNS, quote_ident
 from rnsr.env.evidence import SourceContext
@@ -44,21 +45,23 @@ class SearchHit(TypedDict):
     table: NotRequired[str]
     rows: NotRequired[dict]
     page: NotRequired[int | None]
+    estimated_sub_calls: NotRequired[int]
+    note: NotRequired[str]
 
 
 @dataclass
 class Ladder:
     conn: sqlite3.Connection
-    doc: dict[str, str]
+    doc: Mapping[str, str]
     manifest: dict
-    rpc: object                    # Child.rpc for rungs 3/5
+    rpc: Callable[[dict], dict]                    # Child.rpc for rungs 3/5
     expansion_max_rounds: int = 3
     sweep_chunk_batch: int = 20    # chunks per rung-5 sub-call
     enable_embeddings: bool = True
     embed_auto_max_chunks: int = 1000   # auto mode skips rung 4 above this many chunks (0 = never)
     rebuild_cells: bool = False  # public replay/validation seam
     _cell_relation: str | None = field(default=None, init=False, repr=False)
-    _embedding_store: object | None = field(default=None, init=False, repr=False)
+    _embedding_store: Any = field(default=None, init=False, repr=False)
     _context: SourceContext = field(init=False, repr=False)
 
     def __post_init__(self):
@@ -72,7 +75,7 @@ class Ladder:
         if k == 0:
             return []
         if rung is not None:
-            return self._run_rung(rung, query, k)
+            return cast(list[SearchHit], self._run_rung(rung, query, k))
         n_chunks = self.conn.execute("SELECT count(*) FROM chunks").fetchone()[0]
         skipped_embed = False
         for r in (0, 1, 2, 3, 4):
@@ -86,7 +89,7 @@ class Ladder:
                     continue
                 raise
             if hits:
-                return hits
+                return cast(list[SearchHit], hits)
         if skipped_embed:
             self._log(4, query, 0)
             return [{
@@ -201,7 +204,8 @@ class Ladder:
         global cap. Alphabetical table order must not hide a later year.
         """
         routed = self._routed_tables(terms, numbers)
-        clauses, params = [], []
+        clauses: list[str] = []
+        params: list[object] = []
         for t in terms:
             if t[0].isdigit():
                 continue
@@ -229,7 +233,7 @@ class Ladder:
         )
         located = self.conn.execute(
             sql, [*params, *routed, k])
-        ranked = []
+        ranked: list[tuple[tuple, int, dict]] = []
         serial = 0
         for table, row_idx in located:
             try:
@@ -286,7 +290,7 @@ class Ladder:
             return []
         pattern = re.compile('|'.join(re.escape(t) for t in sorted(query_terms, key=len, reverse=True)),
                              re.IGNORECASE)
-        ranked = []
+        ranked: list[tuple[tuple, int, dict]] = []
         serial = 0
         for doc_id, text in self.doc.items():
             seen = set()
@@ -378,23 +382,36 @@ class Ladder:
     # --- rung 4: lazy quantized embeddings (Phase D) --------------------------
 
     def _rung4_semantic(self, query: str, k: int) -> list[dict]:
-        """Semantic top-k over the lazy int8 cache; first use pays the
-        embedding cost once per corpus (§5). Requires the parent to expose
-        an 'embed' RPC handler — raises otherwise (auto-escalation skips)."""
-        from rnsr.env.embeddings import EmbeddingStore
+        """Semantic top-k over the parent-owned persistent sidecar vector cache.
 
-        def embed(texts: list[str]) -> list[list[float]]:
-            return self.rpc({"op": "embed", "texts": texts})["vectors"]
-
+        The parent persists ``<corpus>.vec.db`` across sessions so the corpus is
+        embedded once per model rather than once per sandbox. Direct in-process
+        Ladder callers without a ``semantic_search`` handler fall back to an
+        ephemeral EmbeddingStore via the ``embed`` RPC.
+        """
         if not self.enable_embeddings:
             return []
-        if self._embedding_store is None:
-            self._embedding_store = EmbeddingStore(self.conn, cache_conn=sqlite3.connect(""))
-        store = self._embedding_store
-        if not store.ready():
-            stats = store.ensure(embed, model="role:embed")
-            self._log(4, f"(built cache: {stats})", 0)
-        scored = store.knn(embed([query])[0], k)
+        try:
+            resp = self.rpc({"op": "semantic_search", "query": query, "k": k})
+            scored = [(int(cid), float(score)) for cid, score in resp.get("scored", [])]
+            stats = resp.get("stats")
+            if stats and stats.get("embedded"):
+                self._log(4, f"(built cache: {stats})", 0)
+        except RuntimeError as exc:
+            if "no handler for rpc op 'semantic_search'" not in str(exc):
+                raise
+            from rnsr.env.embeddings import EmbeddingStore
+
+            def embed(texts: list[str]) -> list[list[float]]:
+                return self.rpc({"op": "embed", "texts": texts})["vectors"]
+
+            if self._embedding_store is None:
+                self._embedding_store = EmbeddingStore(self.conn, cache_conn=sqlite3.connect(""))
+            store = self._embedding_store
+            if not store.ready():
+                stats = store.ensure(embed, model="role:embed")
+                self._log(4, f"(built cache: {stats})", 0)
+            scored = store.knn(embed([query])[0], k)
         if not scored:
             return []
         ids = [cid for cid, _ in scored]
@@ -428,7 +445,7 @@ class Ladder:
         replies = self.rpc({"op": "llm_batch", "prompts": prompts,
                             "model": "sub"})["results"]
         chunk_by_id = {c[0]: c for c in rows}
-        hits = []
+        hits: list[dict] = []
         for reply in replies:
             for m in re.finditer(r"\d+", reply or ""):
                 c = chunk_by_id.get(int(m.group()))

@@ -79,7 +79,9 @@ def render_calculations(template: str, values: dict[str, str], *, decimals: int 
         raise ValueError('calculation placeholder names must be identifiers')
     if decimals is not None and (type(decimals) is not int or not 0 <= decimals <= 12):
         raise ValueError('decimals must be an integer from 0 to 12 or None')
-    pieces, used, value_spans = [], set(), []
+    pieces: list[str] = []
+    used: set[str] = set()
+    value_spans: list[tuple[int, int]] = []
     length = 0
     for literal, field, fmt, conversion in string.Formatter().parse(template):
         if any(char.isnumeric() for char in literal):

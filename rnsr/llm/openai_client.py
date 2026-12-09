@@ -8,10 +8,21 @@ import re
 from rnsr.llm.base import LLMResponse, prompt_text
 from rnsr.llm.cost import make_usage
 
-# Reasoning families (o-series, gpt-5.x) reject sampling parameters: any
-# temperature other than the default 1 fails with 400 unsupported_value,
-# and seed is likewise unsupported. Verified against the API 2026-08.
-_NO_SAMPLING = re.compile(r"^(gpt-5|o1|o3|o4)")
+# Reasoning families (o-series, gpt-5.x, gpt-6.x) reject sampling parameters:
+# any temperature other than the default 1 fails with 400 unsupported_value,
+# and seed is likewise unsupported. Verified against the API 2026-12.
+_NO_SAMPLING = re.compile(r"^(gpt-[56]|o1|o3|o4)")
+
+
+def _openai_usage(model: str, usage):
+    if usage is None:
+        return make_usage(model, 0, 0)
+    prompt = getattr(usage, "prompt_tokens", 0) or 0
+    completion = getattr(usage, "completion_tokens", 0) or 0
+    details = getattr(usage, "prompt_tokens_details", None)
+    cached = (getattr(details, "cached_tokens", 0) or 0) if details is not None else 0
+    cached = min(cached, prompt)
+    return make_usage(model, prompt - cached, completion, cache_read_tokens=cached)
 
 
 def _sampling_kwargs(model: str, temperature: float, seed: int | None) -> dict:
@@ -48,11 +59,9 @@ class OpenAIClient:
             max_completion_tokens=max_tokens,
             **_sampling_kwargs(model, temperature, seed),
         )
-        usage = resp.usage
         return LLMResponse(
             resp.choices[0].message.content or "", model,
-            make_usage(model, usage.prompt_tokens if usage else 0,
-                       usage.completion_tokens if usage else 0),
+            _openai_usage(model, resp.usage),
         )
 
     async def embed(self, texts, *, model):
@@ -73,9 +82,7 @@ class OpenAIClient:
                 ],
             }],
         )
-        usage = resp.usage
         return LLMResponse(
             resp.choices[0].message.content or "", model,
-            make_usage(model, usage.prompt_tokens if usage else 0,
-                       usage.completion_tokens if usage else 0),
+            _openai_usage(model, resp.usage),
         )

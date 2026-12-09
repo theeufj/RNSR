@@ -6,12 +6,14 @@ from rnsr.llm.base import LLMResponse, prompt_text
 from rnsr.llm.cost import make_usage
 
 
-def _usage_tokens(resp) -> tuple[int, int]:
+def _usage_tokens(resp) -> tuple[int, int, int]:
     meta = getattr(resp, "usage_metadata", None)
     if meta is None:
-        return 0, 0
-    return (getattr(meta, "prompt_token_count", 0) or 0,
-            getattr(meta, "candidates_token_count", 0) or 0)
+        return 0, 0, 0
+    prompt = getattr(meta, "prompt_token_count", 0) or 0
+    out = getattr(meta, "candidates_token_count", 0) or 0
+    cached = min(getattr(meta, "cached_content_token_count", 0) or 0, prompt)
+    return prompt - cached, out, cached
 
 
 class GeminiClient:
@@ -43,8 +45,9 @@ class GeminiClient:
                 seed=seed,
             ),
         )
-        i, o = _usage_tokens(resp)
-        return LLMResponse(resp.text or "", model, make_usage(model, i, o))
+        i, o, cached = _usage_tokens(resp)
+        return LLMResponse(resp.text or "", model,
+                           make_usage(model, i, o, cache_read_tokens=cached))
 
     async def embed(self, texts, *, model):
         # gemini-embedding-2 is multimodal: a contents LIST is fused into ONE
@@ -58,7 +61,10 @@ class GeminiClient:
             async with sem:
                 resp = await self._client.aio.models.embed_content(
                     model=model, contents=text)
-                return resp.embeddings[0].values
+                embs = resp.embeddings or []
+                if not embs or embs[0].values is None:
+                    raise RuntimeError("gemini embed_content returned no embedding values")
+                return list(embs[0].values)
 
         vectors = list(await asyncio.gather(*(one(t) for t in texts)))
         if len(vectors) != len(texts):
@@ -77,5 +83,6 @@ class GeminiClient:
             ],
             config=types.GenerateContentConfig(max_output_tokens=max_tokens),
         )
-        i, o = _usage_tokens(resp)
-        return LLMResponse(resp.text or "", model, make_usage(model, i, o))
+        i, o, cached = _usage_tokens(resp)
+        return LLMResponse(resp.text or "", model,
+                           make_usage(model, i, o, cache_read_tokens=cached))

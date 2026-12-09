@@ -31,7 +31,7 @@ from rnsr.eval.metrics import (
 )
 from rnsr.harness.loop import EnvSpec, RootRunner
 
-SYSTEMS = ("docdb", "rlm-classic", "dci", "dci-raw", "stuffing", "closed-book",
+SYSTEMS = ("docdb", "auto", "lean", "rlm-classic", "dci", "dci-raw", "stuffing", "closed-book",
            "bm25-rag", "vector-rag", "rerank-rag", "graph-rag")
 # Arms that differ from docdb only in corpus presentation (see
 # rnsr.eval.matter_arms): dci = one file per document in the REPL with
@@ -193,7 +193,7 @@ def _env_for(item: EvalItem, system: str, cache_dir: Path, settings: Settings) -
             files = {"context.txt": item.context or ""}
         return EnvSpec(mode="dci", files=files)
 
-    if system == "docdb":
+    if system in ("docdb", "auto", "lean"):
         if not item.sources:
             if item.context is None:
                 return EnvSpec(mode="classic", context=item.context)
@@ -209,7 +209,7 @@ def _env_for(item: EvalItem, system: str, cache_dir: Path, settings: Settings) -
             health = load_health(corpus, settings)
         enforce_health(health, settings)
         manifest["health"] = health.to_dict()
-        return EnvSpec(mode="docdb", corpus_db=str(corpus_path), manifest=manifest)
+        return EnvSpec(mode=system, corpus_db=str(corpus_path), manifest=manifest)
 
     raise ValueError(f"unknown system: {system} (choose from {SYSTEMS})")
 

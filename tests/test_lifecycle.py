@@ -56,6 +56,35 @@ def test_replace_swaps_document_text(tmp_path):
     assert "old wording" not in text
 
 
+def test_append_parses_outside_write_lock(tmp_path):
+    """Parsing/transcription must not hold BEGIN IMMEDIATE across PDF/network I/O."""
+    import sqlite3
+
+    a = tmp_path / "a.txt"
+    b = tmp_path / "b.txt"
+    a.write_text("first doc")
+    b.write_text("second doc")
+    db = tmp_path / "c.db"
+    ingest([a], db)
+
+    lock_checked = {"can_write": False}
+    from rnsr.ingest.dispatch import parse_any
+
+    def checking_parse(path):
+        # If append held BEGIN IMMEDIATE during parse, a second writer would fail immediately.
+        probe = sqlite3.connect(db, timeout=0.05)
+        try:
+            probe.execute("BEGIN IMMEDIATE")
+            probe.rollback()
+            lock_checked["can_write"] = True
+        finally:
+            probe.close()
+        return parse_any(path)
+
+    append([b], db, parse=checking_parse)
+    assert lock_checked["can_write"]
+
+
 def test_ingest_batches_recorded(tmp_path):
     import sqlite3
 

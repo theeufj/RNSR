@@ -515,6 +515,13 @@ async def test_sandbox_strict_classification_and_parent_count_certificate(corpus
             "print(r['certified'], c['total'], c['counts']['yes'], c['counts']['no'])")
         assert result.ok, result.error
         assert result.stdout.strip() == "True 3 3 0"
-        assert len(calls) == 3
+        assert len(calls) == 1   # label once is the default; votes=3 is opt-in
+        calls.clear()
+        voted = await repl.exec_cell(
+            "r = semantic_classify('t_labels_001', 'decision_voted', 'classify', "
+            "allowed_labels=['yes', 'no'], where='1', expected_count=3, votes=3)\n"
+            "print(r['certified'])")
+        assert voted.ok, voted.error
+        assert voted.stdout.strip() == "True" and len(calls) == 3
     finally:
         await repl.close()

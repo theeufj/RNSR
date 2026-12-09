@@ -638,8 +638,25 @@ class TestConcurrentSourceChanges:
             assert (await repl.exec_cell(cell)).final['verification']['passed']
             replace_document(corpus, 'acme', corpus.parent / 'replacement.pdf', parse=replacement)
             result = await repl.exec_cell(cell)
-            assert not result.ok and result.final is None
-            assert 'source changed' in result.error
+        assert not result.ok and result.final is None
+        assert 'source changed' in result.error
+
+    def test_verifier_uses_fts_prefilter_without_full_corpus_scan(self, corpus, monkeypatch):
+        from rnsr.db.artifact import CorpusDB
+        from rnsr.env.lazydoc import LazyDoc
+        from rnsr.env.verify import Verifier
+
+        with CorpusDB(corpus, mode='ro') as db:
+            verifier = Verifier(LazyDoc(db.conn))
+            try:
+                monkeypatch.setattr(verifier, '_ensure_index',
+                                    lambda: pytest.fail('full corpus scan should not run'))
+                report = verifier.verify('3234', ['Net revenue was $3,234 million'])
+                assert report['passed']
+                miss = verifier.verify('9999', ['nonexistent quantum revenue number'])
+                assert not miss['passed']
+            finally:
+                verifier.close()
 
 
 class TestParentWorkLimits:

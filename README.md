@@ -16,11 +16,11 @@ honest limits (all December 2026 scores re-judged offline with 3 passes of
 
 | Benchmark | Raw files (`dci-raw`) | Whole doc | Classic (ingested REPL) | DocDB | Notes |
 |---|---:|---:|---:|---:|---|
-| **MMLongBench-Doc** (60 qs, 6 real long PDFs) | 25 / 60 (41.7%) | – | 35 / 60 (58.3%) | **39 / 60 (65.0%)** | `auto` routing also **39 / 60**. Beats raw PDFs by **+23.3 pts** ($p = 0.0013$) and Classic by **+6.7 pts** (`text` 14/15, `visual` 5/15 via on-demand `view_page`). |
+| **MMLongBench-Doc** (60 qs, 6 real long PDFs) | 25 / 60 (41.7%) | – | 35 / 60 (58.3%) | **39 / 60 (65.0%)** | `auto` routing also **39 / 60** (Haiku sub/vision, $3.53–$3.60; all-Sonnet 37/60, $5.42). Beats raw PDFs by **+23.3 pts** ($p = 0.0013$) and Classic by **+6.7 pts**. |
 | **CUAD-long** (80 qs, 4 contracts ≥200k chars) | – | – | 50 / 80 (62.5%) | **55 / 80 (68.8%)** | Beats Classic by **+6.3 pts** (`extraction` 31/40, `absent-clause` 24/40) and cuts silent false positives on absent clauses from 20/40 to **13/40** (-35%). |
-| **FinanceBench** (113 real SEC filings; 101 clean subset) | – | 87 / 113 (90 / 101) | **91 / 113** (94 / 101) | 88 / 113 (91 / 101) | Ties Classic ($p = 0.45$); DocDB `low` tier separates wrong answers (44% vs 84%, $p = 0.013$; 50% vs 94% clean, $p = 0.003$). |
+| **FinanceBench** (113 real SEC filings; 101 clean subset) | – | 87 / 113 (90 / 101) | **91 / 113** (94 / 101) | 90 / 113 (92 / 101) | Ties Classic ($p = 1.00$; 93/113 vs 94/113 under 6-entry rounding overlay; all-Sonnet $11.02; Haiku sub 88/113 at $8.85 with `low`-tier separation $p = 0.013$). |
 | **Dense hetero matter** (38 qs, 565 docs, 34 scans) | 30 / 38 (78.9%) | 24 / 38 (63.2%) | 37 / 38 (97.4%) | **38 / 38 (100%)** | Beyond-window stuffing drops to 24/38; raw files miss 7 scanned-invoice totals. |
-| **Poisoned-matter** (40 qs, 5 small PDF scenarios) | – | – | **40 / 40** | **40 / 40** | Saturated at ~15k-char scale; `poisoned-matter-hard` adds ~200k-char binders. |
+| **Poisoned-matter / hard** (40 qs, 5 scenarios up to ~120k chars) | – | – | **40 / 40** | **40 / 40** | Both catch every decoy/conflict/missing-doc/table trap; DocDB adds 0 `low` false alarms (28 high, 12 medium). |
 
 Key takeaways:
 
@@ -43,10 +43,10 @@ Key takeaways:
    [provisional full runs](docs/benchmarks/public-full-2026-10.md), and
    [matter benchmarks](docs/benchmarks/matters-2026-10.md).
 4. **Remaining limits.** (a) Dense charts/diagrams on MMLongBench-Doc `visual`
-   still leave headroom (5/15 with Haiku vision; upgrading `RNSR_VISION_MODEL`
-   to Sonnet is untested); (b) on CUAD-long, `low`-tier calibration still does
-   not cleanly separate below signed-off ($p = 0.53$) because remaining
-   unprobed negative answers sit in `low`.
+   still leave headroom (5/15 with Haiku vision, 4/15 with all-Sonnet at +50%
+   cost); (b) on CUAD-long, `low`-tier calibration still does not cleanly
+   separate below signed-off ($p = 0.53$) because remaining unprobed negative
+   answers sit in `low`.
 
 Because paying 2–3× on plain within-window lookups buys no extra accuracy,
 `Settings` defaults to **adaptive routing** (`RNSR_ROUTING_MODE=auto`): clean,

@@ -44,3 +44,17 @@ def test_report_compares_only_common_qids(tmp_path):
     assert [m["qid"] for m in s["misses"]] == ["q1"]
     md = (tmp_path / "fb-report.md").read_text()
     assert "| DocDB | 2 / 2 | 100.0% (" in md and "| `q1` | numeric |" in md
+
+
+def test_report_flags_rows_no_judge_decided(tmp_path):
+    for system, scored_by in (("stuffing", "judge"), ("docdb", "judge_unavailable")):
+        d = tmp_path / f"fb-{system}"
+        d.mkdir()
+        (d / "results.jsonl").write_text(json.dumps({
+            "qid": "q1", "task_class": "numeric", "predicted": "x", "gold": "g", "correct": False,
+            "status": "final", "latency_s": 1.0, "cost_usd": 0.5, "sub_calls": 0, "iterations": 1,
+            "scored_by": scored_by, "tier": None}))
+    s = build(tmp_path, "fb", ["stuffing", "docdb"])
+    assert s["totals"]["docdb"]["judge_unavailable"] == 1 and s["totals"]["stuffing"]["judge_unavailable"] == 0
+    md = (tmp_path / "fb-report.md").read_text()
+    assert "**Unjudged rows.**" in md and "1 DocDB row(s)" in md and "lower bounds" in md

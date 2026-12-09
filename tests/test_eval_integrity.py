@@ -368,3 +368,102 @@ async def test_rejudge_with_two_judges_requires_agreement(tmp_path, monkeypatch)
     sample = tmp_path / "s.jsonl"
     n = rj.write_sample([rd], 0, 11, sample, {})
     assert n == 2 and {json.loads(line)["qid"] for line in sample.read_text().splitlines()} == {"q2", "q4"}
+
+
+# --- a judge call that returns no verdict is not a vote for "wrong" ---------
+
+class _ScriptedJudge:
+    """Replies keyed by candidate text; the last reply in a list repeats."""
+
+    def __init__(self, replies):
+        self.replies = {k: list(v) for k, v in replies.items()}
+        self.calls = []
+
+    async def complete(self, prompt, **kwargs):
+        from rnsr.llm.base import LLMResponse
+
+        self.calls.append(kwargs)
+        for key, seq in self.replies.items():
+            if f'"candidate": "{key}"' in prompt:
+                reply = seq.pop(0) if len(seq) > 1 else seq[0]
+                if isinstance(reply, Exception):
+                    raise reply
+                return LLMResponse(text=reply, model="judge")
+        raise AssertionError("unexpected candidate")
+
+
+_CUT_OFF = "The candidate provides $3,215.4 million USD, which"   # truncated before the verdict line
+
+
+@pytest.mark.parametrize("votes, verdict", [
+    ([True, True, None], True),
+    ([False, None, False], False),
+    ([True, None, None], None),      # one YES out of three passes is not a majority
+    ([None, None, None], None),      # was scored as wrong
+    ([True, False, None], None),
+    ([], None),
+])
+def test_majority_verdict_does_not_count_failed_calls(votes, verdict):
+    from rnsr.eval.metrics import majority_verdict
+
+    assert majority_verdict(votes, 3) is verdict
+
+
+async def test_judge_reply_budget_leaves_room_for_hidden_reasoning():
+    from rnsr.eval.metrics import JUDGE_MAX_TOKENS
+
+    judge = _ScriptedJudge({"p": ["Same value.\nYES"]})
+    assert await judge_answer(judge, "m", "q", "p", "g") is True
+    assert judge.calls[0]["max_tokens"] == JUDGE_MAX_TOKENS >= 2000
+
+
+async def test_judge_verdict_retries_a_failed_call_then_reports_unavailable():
+    from rnsr.eval.metrics import JUDGE_ATTEMPTS, judge_verdict_with_usage
+
+    flaky = _ScriptedJudge({"p": [RuntimeError("429"), "Same value.\nYES"]})
+    assert (await judge_verdict_with_usage(flaky, "m", "q", "p", "g"))[0] is True
+    assert len(flaky.calls) == 2
+    cut = _ScriptedJudge({"p": [_CUT_OFF]})
+    assert (await judge_verdict_with_usage(cut, "m", "q", "p", "g"))[0] is None
+    assert len(cut.calls) == JUDGE_ATTEMPTS
+
+
+async def test_rejudge_failed_judge_calls_are_unavailable_not_wrong(tmp_path, monkeypatch):
+    from rnsr.eval import rejudge as rj
+
+    rd = tmp_path / "fb-x"
+    rd.mkdir()
+    rows = [{"qid": q, "predicted": q, "gold": "42", "correct": False} for q in ("cut", "flaky", "no", "one-yes")]
+    (rd / "results.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    judge = _ScriptedJudge({
+        "cut": [_CUT_OFF],                                   # never a verdict
+        "flaky": [RuntimeError("429"), "Same value.\nYES"],  # first call fails, the retry answers
+        "no": ["Different value.\nNO"],
+        "one-yes": ["Same value.\nYES", _CUT_OFF],           # one YES, then no verdict twice
+    })
+    monkeypatch.setattr(rj, "resolve_judges", lambda specs: [("g:j", judge, "j")])
+    s = await rj.rejudge(rd, 3, {}, judges=["g:j"])
+    out = {json.loads(line)["qid"]: json.loads(line) for line in (rd / "results.rejudged.jsonl").read_text().splitlines()}
+    assert out["cut"]["scored_by"] == "judge_unavailable" and out["cut"]["judge_votes"] == [None, None, None]
+    assert out["one-yes"]["scored_by"] == "judge_unavailable" and out["one-yes"]["judge_votes"] == [True, None, None]
+    assert out["flaky"]["scored_by"] == "judge" and out["flaky"]["correct"] is True
+    assert out["no"]["scored_by"] == "judge" and out["no"]["correct"] is False
+    assert s["correct"] == 1 and s["judge_unavailable"] == 2 and s["accuracy_judged"] == 0.5
+    assert s["per_judge"]["g:j"]["failed_calls"] == 5 and s["per_judge"]["g:j"]["undetermined_rows"] == 2
+    assert s["per_judge"]["g:j"]["split_rows"] == 0          # a failed call is not a dissenting vote
+    # Unavailable rows are not offered for adjudication as if a judge had decided them.
+    sample = tmp_path / "s.jsonl"
+    rj.write_sample([rd], 10, 11, sample, {})
+    assert {json.loads(line)["qid"] for line in sample.read_text().splitlines()} == {"flaky", "no"}
+
+
+async def test_run_eval_labels_a_missing_judge_verdict(tmp_path):
+    runner = _runner()
+    runner.run.return_value = SimpleNamespace(
+        answer="forty-two", status="final", ledger={"spend_usd": 0.01, "sub_calls": 0},
+        iterations=1, trajectory_path=None, evidence=None)
+    runner.sub_client = MockLLM(default=_CUT_OFF)
+    results, summary = await run_eval([EvalItem("q", "Amount?", "42", context="42")], "rlm-classic",
+                                      runner, run_dir=tmp_path)
+    assert results[0].correct is False and results[0].scored_by == "judge_unavailable"
+    assert summary["scored_by_counts"] == {"judge_unavailable": 1}

@@ -106,6 +106,9 @@ def build(run_dir: Path, benchmark: str, systems: list[str], *, rejudged: bool =
                      "status": dict(Counter(r.get("status") for r in rows)),
                      "judge_scored": sum(1 for r in rows if r.get("scored_by") == "judge" and r["correct"]),
                      "normalised_scored": sum(1 for r in rows if r.get("scored_by") == "normalised" and r["correct"]),
+                     # No verdict from a judge; counted as not correct above, so
+                     # a non-zero value makes "correct" a lower bound.
+                     "judge_unavailable": sum(1 for r in rows if r.get("scored_by") == "judge_unavailable"),
                      "tiers": dict(Counter(r.get("tier") or "none" for r in rows))}
         for c in classes:
             cr = [r for r in rows if r["task_class"] == c]
@@ -149,6 +152,12 @@ def build(run_dir: Path, benchmark: str, systems: list[str], *, rejudged: bool =
         L.append(f"| {LABELS.get(s, s)} | {t['correct']} / {n} | {t['correct'] / n:.1%} ({t['ci95'][0]:.0%}–{t['ci95'][1]:.0%}) | {rep_s} | {caps} | "
                  f"{t['normalised_scored']} / {t['judge_scored']} | ${t['spend_usd']:.2f} | "
                  f"{t['latency_p50_s']} s | {t['status']} |" if n else f"| {LABELS.get(s, s)} | – |")
+    unjudged = {s: totals[s]["judge_unavailable"] for s in systems if totals[s]["judge_unavailable"]}
+    if unjudged:
+        L += ["", "**Unjudged rows.** A judge returned no verdict on " +
+              ", ".join(f"{v} {LABELS.get(s, s)}" for s, v in unjudged.items()) +
+              " row(s). They are counted as not correct, so the totals above are lower bounds: "
+              "re-run the judge before quoting them."]
     L += ["", "Paired differences on identical questions (exact McNemar on discordant pairs; bootstrap 95% CI on the accuracy difference):", "",
           "| A | B | A right, B wrong | B right, A wrong | Diff (A−B) | 95% CI | p |", "|---|---|---|---|---|---|---|"]
     for pw in pairwise:

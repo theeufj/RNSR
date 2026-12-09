@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- Fixed: a judge call that returned no verdict was scored as a vote for
+  "wrong". The judge reply budget was 400 output tokens, which a reasoning
+  model also spends on hidden reasoning, so `gemini-3.8-flash` was cut off
+  before its verdict line on roughly one judged row in five; `rejudge` then
+  counted the missing verdict as not-YES, and `rnsr eval` left the row
+  `correct=False, scored_by="string"`. The 26 October judge-v4 totals on
+  `runs/public-full` were deflated by this (10 to 19 rows per arm) and must
+  not be quoted. Now: `JUDGE_MAX_TOKENS = 2000`; a failed call is retried
+  once (`judge_verdict_with_usage`); `majority_verdict` needs a strict
+  majority of the passes asked for and treats a failed call as no vote; a
+  row no judge decided is `scored_by="judge_unavailable"`, counted in
+  `rejudge_summary.json` (`judge_unavailable`, `accuracy_judged`, per-judge
+  `failed_calls`/`undetermined_rows`), warned about on the command line and
+  flagged in the cross-system report as making the totals lower bounds.
 - Benchmark instrument (`docs/benchmarks/public-full-2026-10.md`). `rnsr eval
   --repeat K` answers the same items K times into `<bench>-<system>-r<k>`;
   a `closed-book` arm (question only, no documents) measures how much of a

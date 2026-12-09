@@ -14,6 +14,14 @@ adjudication file. ``results.rejudged.jsonl`` carries per-judge votes and
 ``rejudge_summary.json`` carries per-judge, per-pass counts, cross-judge
 agreement (raw and Cohen's kappa) and judge spend.
 
+A judge call that fails or returns no verdict is retried, and if it still
+fails it is not a vote: a judge whose passes do not give either answer a
+strict majority has no verdict on that row. Such a row is
+``scored_by="judge_unavailable"``; it is ``correct=False`` so that totals stay
+integers, but ``rejudge_summary.json`` counts it under ``judge_unavailable``
+and ``accuracy_judged`` excludes it. A total with unavailable rows is a lower
+bound, not a score: re-run the judge before quoting it.
+
 ``--sample N`` writes ``adjudication_sample.jsonl``: every disputed row plus N
 seeded judge-decided rows, with the verdicts and votes, for a human to mark
 ``human_correct``; ``--adjudicated FILE`` reads such a file back and reports
@@ -33,7 +41,8 @@ from rnsr.eval.metrics import (
     JUDGE_VERSION,
     NORMALISER_VERSION,
     SCORER_VERSION,
-    judge_answer_with_usage,
+    judge_verdict_with_usage,
+    majority_verdict,
     normalised_match,
     score_answer,
 )
@@ -99,18 +108,20 @@ async def rejudge(run_dir: Path, passes: int, questions: dict[str, str], *,
             async with sem:
                 for label, client, model in resolved:
                     for _ in range(passes):
-                        v, cost = await judge_answer_with_usage(
+                        v, cost = await judge_verdict_with_usage(
                             client, model, question=questions.get(r["qid"], ""), predicted=pred, gold=gold)
                         votes[label].append(v)
                         spend[label] += cost
-        majority = {label: (sum(1 for v in vs if v is True) * 2 > len(vs)) if vs else None
-                    for label, vs in votes.items()}
+        # A failed call (None) is not a vote: see majority_verdict.
+        majority = {label: majority_verdict(vs, passes) if vs else None for label, vs in votes.items()}
         if ok:
             correct, scored_by = True, how
         else:
             decided = [m for m in majority.values() if m is not None]
-            if not decided:
-                correct, scored_by = False, "judge_unavailable" if pred is not None else "no_answer"
+            if pred is None:
+                correct, scored_by = False, "no_answer"
+            elif len(decided) < len(majority):
+                correct, scored_by = False, "judge_unavailable"
             elif all(decided):
                 correct, scored_by = True, "judge"
             elif not any(decided):
@@ -130,10 +141,14 @@ async def rejudge(run_dir: Path, passes: int, questions: dict[str, str], *,
             for i, v in enumerate(r["judge_votes_by"].get(label, [])):
                 per_pass[i] += bool(v is True)
         maj_correct = det + sum(1 for r in out_rows if r["judge_majority"].get(label) is True)
-        split = sum(1 for r in out_rows if r["judge_votes_by"].get(label)
-                    and len({bool(v) for v in r["judge_votes_by"][label]}) > 1)
+        split = sum(1 for r in out_rows
+                    if len({v for v in r["judge_votes_by"].get(label, []) if v is not None}) > 1)
+        failed = sum(1 for r in out_rows for v in r["judge_votes_by"].get(label, []) if v is None)
+        undetermined = sum(1 for r in out_rows if r["judge_votes_by"].get(label)
+                           and r["judge_majority"].get(label) is None)
         per_judge[label] = {"per_pass_correct": per_pass, "majority_correct": maj_correct,
-                            "split_rows": split, "spend_usd": round(spend[label], 4)}
+                            "split_rows": split, "failed_calls": failed, "undetermined_rows": undetermined,
+                            "spend_usd": round(spend[label], 4)}
     agreement = {}
     if len(labels) > 1:
         judged = [r for r in out_rows if all(r["judge_majority"].get(label) is not None for label in labels)]
@@ -146,7 +161,11 @@ async def rejudge(run_dir: Path, passes: int, questions: dict[str, str], *,
                     "agree": sum(1 for x, y in zip(va, vb, strict=True) if x == y),
                     "kappa": kappa(va, vb)}
     (run_dir / "results.rejudged.jsonl").write_text("".join(json.dumps(r) + "\n" for r in out_rows))
-    summary = {"n": len(out_rows), "correct": sum(r["correct"] for r in out_rows),
+    unavailable = sum(1 for r in out_rows if r["scored_by"] == "judge_unavailable")
+    correct_n = sum(r["correct"] for r in out_rows)
+    summary = {"n": len(out_rows), "correct": correct_n,
+               "judge_unavailable": unavailable,
+               "accuracy_judged": round(correct_n / (len(out_rows) - unavailable), 4) if len(out_rows) > unavailable else None,
                "correct_original": sum(1 for r in out_rows if r.get("correct_original")),
                "passes": passes, "deterministic": det,
                "normalised": sum(1 for r in out_rows if r["scored_by"] == "normalised"),
@@ -203,8 +222,9 @@ def agreement(adjudicated: Path) -> dict:
         pairs = []
         for r in marked:
             vs = (r.get("judge_votes_by") or {}).get(label) or []
-            if vs:
-                pairs.append((sum(1 for v in vs if v is True) * 2 > len(vs), r["human_correct"]))
+            verdict = majority_verdict(vs)
+            if verdict is not None:
+                pairs.append((verdict, r["human_correct"]))
         out["per_judge"][label] = {"marked": len(pairs), "agree": sum(1 for j, h in pairs if j == h)}
     return out
 
@@ -238,11 +258,15 @@ def main(argv=None) -> None:
         if args.no_rejudge:
             continue
         s = asyncio.run(rejudge(rd, args.passes, qs, judges=judges, overlay=overlay))
-        per = "  ".join(f"{label}: maj {v['majority_correct']} passes {v['per_pass_correct']} split {v['split_rows']} ${v['spend_usd']:.2f}"
+        per = "  ".join(f"{label}: maj {v['majority_correct']} passes {v['per_pass_correct']} split {v['split_rows']} "
+                        f"failed calls {v['failed_calls']} ${v['spend_usd']:.2f}"
                         for label, v in s["per_judge"].items())
         print(f"{rd}: {s['correct_original']} -> {s['correct']} / {s['n']}  det {s['deterministic']} "
               f"(normalised {s['normalised']}, overlay {s['gold_overlay']})  disputed {s['disputed']}  | {per}"
               + (f"  | cross-judge {json.dumps(s['cross_judge'])}" if s["cross_judge"] else ""))
+        if s["judge_unavailable"]:
+            print(f"  WARNING {rd}: {s['judge_unavailable']} row(s) have no judge verdict and are counted as not "
+                  f"correct. {s['correct']} / {s['n']} is a lower bound; re-run the judge before quoting it.")
     if args.sample:
         out = args.sample_out or (args.run_dir[0].parent / "adjudication_sample.jsonl")
         print(f"sample: {write_sample(args.run_dir, args.sample, args.seed, out, all_q)} rows -> {out}")

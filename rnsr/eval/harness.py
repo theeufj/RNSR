@@ -24,7 +24,7 @@ from rnsr.eval.metrics import (
     JUDGE_VERSION,
     SCORER_VERSION,
     EvalResult,
-    judge_answer_with_usage,
+    judge_verdict_with_usage,
     normalised_match,
     score_answer,
     summarize,
@@ -348,10 +348,14 @@ async def run_eval(
         if not correct and predicted is not None and overlay is not None and overlay.accepts(item.qid, predicted):
             correct, scored_by = True, "gold_overlay"
         if judge and not correct and predicted is not None:
-            verdict, judge_cost = await judge_answer_with_usage(
+            verdict, judge_cost = await judge_verdict_with_usage(
                 runner.sub_client, runner.sub_model, item.question, predicted, item.gold)
             if verdict is not None:
                 correct, scored_by = verdict, "judge"
+            else:
+                # No verdict is not a NO. The row stays not-correct, but is
+                # labelled so the count is visible and it can be re-judged.
+                scored_by = "judge_unavailable"
         return EvalResult(
             qid=item.qid,
             task_class=item.task_class,

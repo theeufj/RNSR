@@ -26,7 +26,7 @@ class EvalResult:
     sub_calls: int
     iterations: int
     trajectory_path: str | None = None
-    scored_by: str = "string"   # 'string' | 'judge'
+    scored_by: str = "string"   # 'string' | 'normalised' | 'gold_overlay' | 'judge' | 'judge_unavailable'
     expect: str = "value"       # 'value' | 'absent'
     cause: str | None = None    # miss cause from rnsr.eval.autopsy; None if correct
     tier: str | None = None     # trust tier from AnswerEvidence; None if unknown
@@ -247,6 +247,44 @@ If equivalence is unresolved, the verdict is NO. Explain your comparison in at
 most two sentences, then on a final line by itself write exactly YES or NO."""
 
 
+# Output budget for one judge reply. The visible reply is two sentences and a
+# verdict, but a reasoning model spends hidden reasoning tokens from the same
+# budget: at 400, gemini-3.8-flash was cut off mid-sentence before the verdict
+# line on about one judged row in five, which read as "no verdict".
+JUDGE_MAX_TOKENS = 2000
+# Calls made for one verdict before the judge is reported unavailable.
+JUDGE_ATTEMPTS = 2
+
+
+def majority_verdict(votes: list, passes: int | None = None) -> bool | None:
+    """A judge's verdict over repeated passes: True or False when that answer
+    holds a strict majority of the passes asked for, else None. A failed call
+    (None) is not a vote for either side, so ``[True, None, None]`` and
+    ``[None, None, None]`` are undetermined rather than wrong."""
+    n = passes or len(votes)
+    yes = sum(1 for v in votes if v is True)
+    no = sum(1 for v in votes if v is False)
+    if yes * 2 > n:
+        return True
+    if no * 2 > n:
+        return False
+    return None
+
+
+async def judge_verdict_with_usage(client, model: str, question: str, predicted: str, gold: str,
+                                   *, attempts: int = JUDGE_ATTEMPTS) -> tuple[bool | None, float]:
+    """One judge verdict: retries a failed or unparseable call up to
+    ``attempts`` times and returns (verdict, total spend). None means every
+    attempt failed; callers must record that as unavailable, never as NO."""
+    spend = 0.0
+    for _ in range(max(1, attempts)):
+        verdict, cost = await judge_answer_with_usage(client, model, question, predicted, gold)
+        spend += cost
+        if verdict is not None:
+            return verdict, spend
+    return None, spend
+
+
 async def judge_answer_with_usage(client, model: str, question: str,
                                   predicted: str, gold: str) -> tuple[bool | None, float]:
     """One judge call: (verdict, spend_usd). Verdict is None when the judge
@@ -257,7 +295,7 @@ async def judge_answer_with_usage(client, model: str, question: str,
             _JUDGE_PROMPT.format(payload=json.dumps({
                 "question": question, "reference": gold, "candidate": predicted,
             }, ensure_ascii=False)),
-            model=model, max_tokens=400,
+            model=model, max_tokens=JUDGE_MAX_TOKENS,
         )
     except Exception:
         return None, 0.0

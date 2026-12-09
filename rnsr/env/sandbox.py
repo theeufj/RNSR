@@ -286,8 +286,8 @@ class SandboxedRepl:
             raise ValueError("view_page requires a non-empty prompt (<= 2000 chars)")
         if isinstance(dpi, bool) or not isinstance(dpi, int) or not 72 <= dpi <= 250:
             raise ValueError("view_page dpi must be an integer between 72 and 250")
-        if len(self._page_views) >= 24:
-            raise ValueError("view_page session limit (24 page renders) reached")
+        if len(self._page_views) >= 48:
+            raise ValueError("view_page session limit (48 page renders) reached")
 
         row = self._corpus.conn.execute(
             "SELECT source_path, n_pages FROM documents WHERE doc_id = ?", (doc_id,)

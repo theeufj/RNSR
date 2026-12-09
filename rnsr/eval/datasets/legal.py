@@ -33,12 +33,14 @@ LEGALBENCH_DEFAULT_TASKS = (
 
 def load_cuad(limit: int | None = 30, *, seed: int = 11,
               min_context_chars: int = 0,
-              max_context_chars: int = 400_000) -> list[EvalItem]:
+              max_context_chars: int = 400_000,
+              per_contract: int = 6,
+              balanced: bool = False) -> list[EvalItem]:
     """Clause-extraction questions grouped over few contracts (each distinct
     contract becomes one ingested corpus, so grouping controls ingest cost).
-    Keeps the natural mix of present and absent clauses. min_context_chars
-    selects the long-contract regime (the thesis test: documents where
-    context-stuffing strains)."""
+    Keeps the natural mix of present and absent clauses (or balances them when
+    ``balanced=True``). ``min_context_chars`` selects the long-contract regime
+    (documents where context-stuffing strains)."""
     from datasets import load_dataset
 
     ds = load_dataset(CUAD_ID, revision="refs/convert/parquet", split="test")
@@ -53,9 +55,21 @@ def load_cuad(limit: int | None = 30, *, seed: int = 11,
 
     items: list[EvalItem] = []
     for title in contracts:
-        rows = by_contract[title]
+        rows = list(by_contract[title])
         rng.shuffle(rows)
-        for r in rows[:6]:  # a handful per contract, then move on
+        if balanced:
+            pos = [r for r in rows if r["answers"]["text"]]
+            neg = [r for r in rows if not r["answers"]["text"]]
+            half = per_contract // 2
+            picked = pos[:half] + neg[:per_contract - half]
+            # Top up from whichever pool still has rows if one side was short.
+            if len(picked) < per_contract:
+                rem = pos[half:] + neg[per_contract - half:]
+                picked.extend(rem[:per_contract - len(picked)])
+            selected = picked
+        else:
+            selected = rows[:per_contract]
+        for r in selected:
             if limit and len(items) >= limit:
                 return items
             answers = r["answers"]["text"]

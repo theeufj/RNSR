@@ -249,8 +249,9 @@ def eval_tables_cmd(
 @app.command("eval")
 def eval_cmd(
     benchmark: str = typer.Option(..., "--benchmark", "-b",
-                                  help="synthetic-oolong | oolong | financebench | "
-                                       "matter | office | cuad | cuad-long | contractnli | legalbench"),
+                                  help="synthetic-oolong | oolong | financebench | mmlongbench-doc | "
+                                       "matter | poisoned-matter | office | cuad | cuad-long | "
+                                       "contractnli | legalbench"),
     system: str = typer.Option("docdb", "--system", "-s",
                                help="docdb | rlm-classic | dci | dci-raw | stuffing | closed-book | "
                                     "bm25-rag | vector-rag | rerank-rag | graph-rag"),
@@ -306,8 +307,25 @@ def eval_cmd(
         from rnsr.eval.datasets.legal import load_cuad
 
         # long-contract regime: where context-stuffing strains (~50k-190k tokens)
-        items = load_cuad(limit=limit, min_context_chars=200_000,
-                          max_context_chars=750_000)
+        items = load_cuad(limit=limit, seed=seed, min_context_chars=200_000,
+                          max_context_chars=750_000, per_contract=20, balanced=True)
+    elif benchmark == "mmlongbench-doc":
+        from rnsr.eval.datasets.mmlongbench import load_mmlongbench, stratified_mmlongbench
+
+        if stratify:
+            items = stratified_mmlongbench(
+                stratify, seed=seed,
+                dataset_id=dataset_id or "yubo2333/MMLongBench-Doc",
+                record=run_dir / f"{benchmark}-subset.json",
+            )
+        else:
+            items = load_mmlongbench(limit=limit, dataset_id=dataset_id or "yubo2333/MMLongBench-Doc")
+    elif benchmark == "poisoned-matter":
+        from rnsr.eval.datasets.poisoned_matter import generate_poisoned_matter
+
+        items = generate_poisoned_matter(run_dir / "poisoned_pdfs", seed=seed)
+        if limit:
+            items = items[:limit]
     elif benchmark == "contractnli":
         from rnsr.eval.datasets.legal import load_contractnli
 

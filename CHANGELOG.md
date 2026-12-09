@@ -108,6 +108,20 @@
     universal misses across all 12 reading runs and `--adjudication` in
     `rnsr.eval.public_arms_report` (reporting clean-subset totals alongside
     the primary raw totals).
+- New safety, legal, and multimodal benchmarks (`rnsr eval`):
+  - `poisoned-matter` (`rnsr/eval/datasets/poisoned_matter.py`): 40-question
+    deterministic PDF suite across five scenarios (`clean_control`,
+    `narrative_decoy`, `missing_evidence`, `conflicting_records`,
+    `corrupted_table_trap` / `corrupted_table_incomplete`).
+  - `mmlongbench-doc` (`rnsr/eval/datasets/mmlongbench.py`): HuggingFace
+    `yubo2333/MMLongBench-Doc` loader with seeded `--stratify` balancing
+    `table`, `text`, `visual`, and `unanswerable`.
+  - `cuad-long` (`rnsr/eval/datasets/legal.py`): expanded `load_cuad` with
+    `per_contract` and `balanced=True` (80 balanced `extraction` /
+    `absent-clause` questions across the four >=200k-char contracts).
+  - `rnsr.eval.safety_report`: cross-arm report measuring overall/per-class
+    accuracy, silent false-acceptance rate on unanswerable/conflict items,
+    and DocDB selective accuracy (`high`+`medium` vs `low`, Fisher exact p).
 
 ### Prior October 2026 changes (included in 1.0.0rc1)
 

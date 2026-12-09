@@ -22,6 +22,7 @@ import signal
 import sqlite3
 import struct
 import tempfile
+import threading
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -33,6 +34,8 @@ if TYPE_CHECKING:
     from rnsr.db.artifact import CorpusDB
     from rnsr.env.calculations import CalculationRegistry
     from rnsr.env.verify import Verifier
+
+_PDFIUM_LOCK = threading.Lock()
 
 # op payload -> response body; e.g. {"op": "llm_batch", ...} -> {"results": [...]}
 RpcHandler = Callable[[dict], Awaitable[dict]]
@@ -324,17 +327,20 @@ class SandboxedRepl:
                 return buf.getvalue()
             import pypdfium2 as pdfium
 
-            pdf = pdfium.PdfDocument(str(src))
-            try:
-                if page > len(pdf):
-                    raise ValueError(f"page {page} exceeds PDF page count ({len(pdf)})")
-                bitmap = pdf[page - 1].render(scale=dpi / 72.0)
-                pil = bitmap.to_pil()
-                buf = io.BytesIO()
-                pil.save(buf, format="PNG")
-                return buf.getvalue()
-            finally:
-                pdf.close()
+            # PDFium is not thread-safe; serialize C++ rendering while keeping
+            # network vision calls fully parallel across pages and queries.
+            with _PDFIUM_LOCK:
+                pdf = pdfium.PdfDocument(str(src))
+                try:
+                    if page > len(pdf):
+                        raise ValueError(f"page {page} exceeds PDF page count ({len(pdf)})")
+                    bitmap = pdf[page - 1].render(scale=dpi / 72.0)
+                    pil = bitmap.to_pil()
+                finally:
+                    pdf.close()
+            buf = io.BytesIO()
+            pil.save(buf, format="PNG")
+            return buf.getvalue()
 
         png_bytes = await asyncio.to_thread(render_png)
         png_sha256 = hashlib.sha256(png_bytes).hexdigest()

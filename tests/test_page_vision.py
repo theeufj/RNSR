@@ -123,3 +123,19 @@ async def test_view_pages_batches_parallel_triage_and_high_detail_zoom(pdf_corpu
         assert cell.final["verification"]["views"][0]["dpi"] == 220
         assert cell.final["verification"]["views"][0]["detail"] == "high"
 
+
+async def test_concurrent_view_pages_across_two_sessions_is_pdfium_safe(pdf_corpus):
+    async def mock_vision(req):
+        return {"observation": f"p{req['page']}", "model": "mock-vision"}
+
+    async def worker():
+        async with SandboxedRepl(rpc_handlers={"vision": mock_vision}) as repl:
+            await repl.start(mode="docdb", corpus_db=str(pdf_corpus))
+            res = await repl.exec_cell("vs = view_pages('report', [1, 2, 1, 2, 1, 2], 'scan')\nprint(len(vs))")
+            assert res.ok and res.stdout.strip() == "6", res.error
+
+    import asyncio
+
+    await asyncio.gather(worker(), worker())
+
+

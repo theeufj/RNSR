@@ -316,15 +316,35 @@ def build_namespace(corpus_db: str, child, init_msg: dict) -> dict:
         page,
         prompt="Describe all charts, figures, diagrams, logos, tables, colors, and visual elements on this page in full detail, including exact labels and numbers.",
         *,
-        dpi=150,
+        dpi=None,
+        detail="auto",
     ):
         """Render one page of a PDF/image document in the parent and inspect it with vision.
 
+        ``detail`` controls quality/cost: ``'fast'`` (110 DPI, fast model for triage),
+        ``'auto'`` (180 DPI), or ``'high'`` (220 DPI, root model for dense charts/tables).
         Returns {'id': 'view_N', 'doc_id', 'page', 'png_sha256', 'observation', 'model'}.
         Pass views=[v['id']] to FINAL(answer, views=[v['id']]) for visual answers.
         """
         return child.rpc({'op': 'page_vision', 'doc_id': doc_id, 'page': page,
-                          'prompt': prompt, 'dpi': dpi})['result']
+                          'prompt': prompt, 'dpi': dpi, 'detail': detail})['result']
+
+    def view_pages(
+        doc_id,
+        pages,
+        prompt="Briefly list every chart, figure, diagram, logo, or table visible on this page (say 'none' if text-only).",
+        *,
+        dpi=None,
+        detail="fast",
+    ):
+        """Inspect 1-24 pages of ``doc_id`` in parallel in one call.
+
+        Use ``detail='fast'`` to scan candidate pages quickly, then follow up on
+        the 1-2 matching pages with ``view_page(doc_id, page, ..., detail='high')``.
+        """
+        return child.rpc({'op': 'page_vision_batch', 'doc_id': doc_id,
+                          'pages': list(pages), 'prompt': prompt, 'dpi': dpi,
+                          'detail': detail})['result']
 
     def table_groups(min_overlap: float = 0.75) -> list[dict]:
         """Cluster extracted tables by normalized non-annotation header similarity.
@@ -442,6 +462,7 @@ def build_namespace(corpus_db: str, child, init_msg: dict) -> dict:
         "calculate": calculate,
         "scale_10": scale_10,
         "view_page": view_page,
+        "view_pages": view_pages,
         "aggregate": aggregate,
         "calculate_financial": calculate_financial,
         "calculation": calculation,

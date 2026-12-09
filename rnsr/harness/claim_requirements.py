@@ -261,14 +261,16 @@ def extract_requirements(
                 "or headings. A publication date is not automatically the fiscal period. A quarter "
                 "cannot stand in for a full fiscal year, and a prior-year column or a heading for one "
                 "period cannot be attached to a value or narrative from another. When a filing covers a "
-                "12-month fiscal period ending in the requested calendar year under a shifted fiscal "
-                "label (e.g., year ended Jan 2023 labeled 'fiscal 2022', or 'FY 2001-02' ended Mar 2002), "
-                "accept an answer that reports that period's value AND explicitly discloses the filing's "
-                "exact period label and end date rather than forcing abstention."
+                "12-month fiscal period ending in or adjacent to (±1 year) the requested calendar year "
+                "under a shifted fiscal label (e.g., year ended Jan 2023 labeled 'fiscal 2022', or "
+                "'FY 2001-02' ended Mar 2002), accept an answer that reports that period's value AND "
+                "explicitly discloses the filing's exact period label and end date. NEVER allow a "
+                "multi-year substitution (>1 year apart, e.g. a 2013 survey for a 2022 question): "
+                "those must be rejected as Not answerable / NOT_FOUND."
             ),
         })
     if re.search(
-        r"\bin\s+(?:usd\s+|us\s+)?(?:thousands|millions|billions|dollars)\b|"
+        r"\bin\s+(?:usd\s+|us\s+)?(?:thousands|millions|billions|dollars|rupees|lacs|lakhs|crores)\b|"
         r"\b(?:per share|basis points|bps|percentage|percent)\b|%",
         text,
     ):

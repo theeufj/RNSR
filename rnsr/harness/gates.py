@@ -68,11 +68,36 @@ def _headline_number(answer: str) -> str | None:
     return plain
 
 
-def answer_form_gap(final: dict, qids: list[str] | None) -> str | None:
+_EXACT_ABSENCE_PROMPT = re.compile(
+    r"(?:answer|reply)\s+exactly:\s*(No such clause|Not answerable|NOT_FOUND)",
+    re.IGNORECASE,
+)
+_HEDGED_ABSENCE = re.compile(
+    r"\b(?:no\s+(?:express|pure|explicit|fixed|such)\s+[a-z -]{2,40}"
+    r"|the\s+contract\s+has\s+no\s+[a-z -]{2,40}"
+    r"|contains?\s+no\s+(?:pure|express|explicit|such)\s+[a-z -]{2,40}"
+    r"|has\s+no\s+(?:transition|migration|at-will|fixed\s+quantity))\b",
+    re.IGNORECASE,
+)
+_TANGENTIAL_PAD = re.compile(
+    r"\b(?:closest\s+language|to\s+be\s+reviewed\s+by\s+a\s+lawyer|for\s+lawyer\s+review|"
+    r"merit\s+lawyer\s+review|threshold-triggered\s+provisions|post-termination\s+obligations)\b",
+    re.IGNORECASE,
+)
+
+
+def answer_form_gap(
+    final: dict,
+    qids: list[str] | None,
+    *,
+    questions: list[tuple[str, str]] | None = None,
+) -> str | None:
     """Reject unambiguous answer-format defects before spending a review call:
-    a raw pipe-delimited table row dumped as the entire answer, or a
-    double-negative polarity phrase ('decreased by -3.0')."""
+    a raw pipe-delimited table row dumped as the entire answer, a
+    double-negative polarity phrase ('decreased by -3.0'), or a hedged absence
+    that concedes no clause exists yet lists tangential clauses."""
     value = final.get("value")
+    qmap = dict(questions or [])
     items = ([(q, (value or {}).get(q)) for q in qids] if qids else [(None, value)])
     for qid, ans in items:
         if not isinstance(ans, str):
@@ -89,6 +114,15 @@ def answer_form_gap(final: dict, qids: list[str] | None) -> str | None:
             return (
                 f"{label} uses a double-negative sign ('decreased/fell by -X'); write "
                 "'changed by -X' or 'decreased by X' without repeating the minus sign."
+            )
+        qtext = qmap.get(qid, "") if qid is not None else (questions[0][1] if questions else "")
+        m_abs = _EXACT_ABSENCE_PROMPT.search(qtext)
+        if m_abs and len(text) > 80 and _HEDGED_ABSENCE.search(text) and _TANGENTIAL_PAD.search(text):
+            token = m_abs.group(1)
+            return (
+                f"{label} concedes that no operative requested clause/fact exists yet appends "
+                f"tangential provisions. If no operative clause exists, return ONLY '{token}.' "
+                "with no 'closest language' list."
             )
     return None
 
@@ -244,7 +278,7 @@ async def evaluate_final_gates(
     # Gate 1: Answer form + completeness + mechanical negative-answer audit
     gap = None
     if env.mode == "docdb" and not state.form_checked:
-        gap = answer_form_gap(cell.final, batch_qids)
+        gap = answer_form_gap(cell.final, batch_qids, questions=review_questions)
         if gap is not None:
             state.form_checked = True
     if gap is None and not state.completeness_checked:

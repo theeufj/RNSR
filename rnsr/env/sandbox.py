@@ -203,7 +203,7 @@ class SandboxedRepl:
                     if reply.get("kind") == "rpc":
                         rpc_count += 1
                         if (pause_provider_rpc_timeout
-                                and reply.get("op") in {"llm_batch", "annotate", "classify", "semantic_search", "page_vision"}):
+                                and reply.get("op") in {"llm_batch", "annotate", "classify", "semantic_search", "page_vision", "page_vision_batch"}):
                             remaining_local_s = deadline - time.monotonic()
                             if remaining_local_s <= 0:
                                 raise TimeoutError
@@ -250,6 +250,8 @@ class SandboxedRepl:
                 body = await self._semantic_search(request)
             elif op == "page_vision":
                 body = await self._page_vision(request)
+            elif op == "page_vision_batch":
+                body = await self._page_vision_batch(request)
             else:
                 handler = self.rpc_handlers.get(op)
                 if handler is None:
@@ -277,7 +279,11 @@ class SandboxedRepl:
         doc_id = request.get("doc_id")
         page = request.get("page")
         prompt = request.get("prompt")
-        dpi = request.get("dpi", 150)
+        detail = request.get("detail") or "auto"
+        if detail not in ("auto", "fast", "high"):
+            raise ValueError("view_page detail must be 'auto', 'fast', or 'high'")
+        default_dpi = 220 if detail == "high" else 110 if detail == "fast" else 180
+        dpi = default_dpi if request.get("dpi") is None else request.get("dpi")
         if not isinstance(doc_id, str) or not doc_id:
             raise ValueError("view_page requires a doc_id string")
         if isinstance(page, bool) or not isinstance(page, int) or page < 1:
@@ -286,8 +292,8 @@ class SandboxedRepl:
             raise ValueError("view_page requires a non-empty prompt (<= 2000 chars)")
         if isinstance(dpi, bool) or not isinstance(dpi, int) or not 72 <= dpi <= 250:
             raise ValueError("view_page dpi must be an integer between 72 and 250")
-        if len(self._page_views) >= 48:
-            raise ValueError("view_page session limit (48 page renders) reached")
+        if len(self._page_views) >= 64:
+            raise ValueError("view_page session limit (64 page renders) reached")
 
         row = self._corpus.conn.execute(
             "SELECT source_path, n_pages FROM documents WHERE doc_id = ?", (doc_id,)
@@ -337,6 +343,7 @@ class SandboxedRepl:
             "op": "vision",
             "doc_id": doc_id,
             "page": page,
+            "detail": detail,
             "png_sha256": png_sha256,
             "prompt": prompt.strip(),
             "image_png_b64": b64,
@@ -347,6 +354,7 @@ class SandboxedRepl:
             "doc_id": doc_id,
             "page": page,
             "dpi": dpi,
+            "detail": detail,
             "png_sha256": png_sha256,
             "prompt": prompt.strip(),
             "observation": str(resp.get("observation") or ""),
@@ -354,6 +362,30 @@ class SandboxedRepl:
         }
         self._page_views[view_id] = record
         return {"result": dict(record)}
+
+    async def _page_vision_batch(self, request: dict) -> dict:
+        """Parallel batched page vision over up to 24 pages of one document."""
+        pages = request.get("pages")
+        if (not isinstance(pages, list) or not 1 <= len(pages) <= 24
+                or any(isinstance(p, bool) or not isinstance(p, int) or p < 1 for p in pages)):
+            raise ValueError("view_pages requires a list of 1-24 positive 1-indexed page numbers")
+        if len(self._page_views) + len(pages) > 64:
+            raise ValueError("view_pages would exceed the 64-page session render limit")
+        sem = asyncio.Semaphore(6)
+
+        async def one(p: int) -> dict:
+            async with sem:
+                res = await self._page_vision({
+                    "doc_id": request.get("doc_id"),
+                    "page": p,
+                    "prompt": request.get("prompt"),
+                    "dpi": request.get("dpi"),
+                    "detail": request.get("detail") or "fast",
+                })
+                return res["result"]
+
+        results = await asyncio.gather(*(one(p) for p in pages))
+        return {"result": list(results)}
 
     async def _semantic_search(self, request: dict) -> dict:
         """Parent-owned rung-4 vector search backed by a persistent ``<corpus>.vec.db`` sidecar."""

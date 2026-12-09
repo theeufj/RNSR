@@ -310,8 +310,19 @@ class RootRunner:
             return {"vectors": vectors}
 
         async def vision(request: dict) -> dict:
-            client = self.vision_client or self.sub_client
-            model = self.vision_model or self.sub_model
+            detail = str(request.get("detail") or "auto")
+            if detail == "high":
+                client, model = self.root_client, self.root_model
+            elif detail == "fast":
+                from rnsr.llm.router import DEFAULT_MODELS
+
+                client = self.vision_client or self.sub_client
+                provider = getattr(client, "provider", "")
+                fast_default = (DEFAULT_MODELS.get(provider) or {}).get("sub")
+                model = fast_default or self.sub_model or self.vision_model
+            else:
+                client = self.vision_client or self.sub_client
+                model = self.vision_model or self.sub_model
             if client is None or not model:
                 raise RuntimeError("no vision client configured")
             import base64
@@ -324,6 +335,7 @@ class RootRunner:
             trajectory.event("page_vision",
                              doc_id=request.get("doc_id"),
                              page=request.get("page"),
+                             detail=detail,
                              png_sha256=request.get("png_sha256"),
                              model=resp.model,
                              input_tokens=resp.usage.input_tokens,

@@ -148,6 +148,21 @@
     multiplier synthesis (`lacs`, `crores`, `thousands`, `millions`) and
     2-decimal default precision.
   - Added `poisoned-matter-hard` (`hard=True`, ~200k-char filler-padded binders).
+- Two-stage parallel vision, strict absence/period bounds, and retry diagnostics:
+  - Added parallel `view_pages(doc_id, pages, prompt, detail="fast")` (110 DPI,
+    cheap fast sub-model triage across up to 24 pages in one call) paired with
+    `view_page(..., detail="high")` (220 DPI, `root_model` zoom for dense
+    charts, legends, and dropped multi-page table rows; 64-page session cap).
+  - Tightened disclose-and-answer period matching to ±1 year fiscal-vs-calendar
+    shifts only (forbidding multi-year substitutions such as a 2013 survey for
+    a 2022 question); added Indian scale units (`lacs`/`crores`/`in rupees`)
+    and `% × N` headcount conversion guidance.
+  - Added hedged-absence detection in `answer_form_gap` and `claim_review`
+    (rejecting answers that conclude no operative clause exists yet append
+    "closest language for lawyer review"), escalated `contracts` clause-
+    falsification queries to `"docdb"` in `select_mode` (`auto` routing), and
+    named offending digit tokens (`3M`, `FY2022`) in `render_calculations`
+    `ValueError` messages to cut wasted template-retry iterations.
 
 ### Prior October 2026 changes (included in 1.0.0rc1)
 

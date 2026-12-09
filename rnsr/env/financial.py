@@ -85,7 +85,11 @@ def render_calculations(template: str, values: dict[str, str], *, decimals: int 
     length = 0
     for literal, field, fmt, conversion in string.Formatter().parse(template):
         if any(char.isnumeric() for char in literal):
-            raise ValueError('numeric answer literals are not allowed; use bound result placeholders')
+            bad = re.findall(r'\S*\d\S*', literal)[:5] or [c for c in literal if c.isnumeric()][:5]
+            raise ValueError(
+                f'numeric answer literals are not allowed ({bad}); use bound result '
+                'placeholders in calcs={...} and remove digits from template text '
+                '(including years like FY2022 and names with digits like 3M)')
         pieces.append(literal)
         length += len(literal)
         if field is None:

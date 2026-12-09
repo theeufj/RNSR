@@ -97,3 +97,29 @@ def test_auto_routing_escalates_visual_questions_to_docdb():
     clean_small = {"health": {"grade": "ok"}, "chunk_stats": {"total_chars": 25_000}, "tables": []}
     assert select_mode(["Who signed the cover letter?"], clean_small, Settings(routing_mode="auto")) == "lean"
     assert select_mode(["What colors appear in the pie chart on page 3?"], clean_small, Settings(routing_mode="auto")) == "docdb"
+    assert select_mode(
+        ["Highlight the parts (if any) of this contract related to Uncapped Liability."],
+        clean_small, Settings(routing_mode="auto"),
+    ) == "docdb"
+
+
+async def test_view_pages_batches_parallel_triage_and_high_detail_zoom(pdf_corpus):
+    seen = []
+
+    async def mock_vision(req):
+        seen.append((req["page"], req["detail"]))
+        return {"observation": f"page {req['page']} ({req['detail']})", "model": "mock-vision"}
+
+    async with SandboxedRepl(rpc_handlers={"vision": mock_vision}) as repl:
+        await repl.start(mode="docdb", corpus_db=str(pdf_corpus))
+        cell = await repl.exec_cell(
+            "vs = view_pages('report', [1, 2], 'Find charts.', detail='fast')\n"
+            "zoom = view_page('report', 1, 'Read chart.', detail='high')\n"
+            "FINAL('Chart read.', views=[zoom['id']])"
+        )
+        assert cell.ok, cell.error
+        assert sorted(seen[:2]) == [(1, "fast"), (2, "fast")]
+        assert seen[2] == (1, "high")
+        assert cell.final["verification"]["views"][0]["dpi"] == 220
+        assert cell.final["verification"]["views"][0]["detail"] == "high"
+

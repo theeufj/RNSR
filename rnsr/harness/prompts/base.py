@@ -165,14 +165,16 @@ FINAL(answer, views=[v['id']]) (optionally with quotes=[...]). For batches, \
 FINAL_BATCH(answers, quotes=..., calcs=..., classifications=...) binds each \
 field cleanly.
 - On-demand page vision: \
-view_page(doc_id, page, prompt="...") renders 1-indexed `page` of `doc_id` in \
-the parent and inspects the page image with a vision model, returning \
-`{{'id': 'view_N', 'observation': ..., 'png_sha256': ...}}`. Use view_page() \
-whenever a question asks about charts, figures, diagrams, logos, images, \
-colors, cover photos, page layout, OR when an extracted table looks garbled \
-or missing columns. Pass `views=[v['id']]` to FINAL() for answers grounded in \
-page vision — do NOT give up with 'Not answerable' on a visual question \
-without inspecting the relevant page(s) via view_page() first.
+view_pages(doc_id, pages, prompt="...", detail="fast") scans up to 24 1-indexed \
+pages in parallel in ONE call (cheap fast triage) to locate which page(s) hold \
+charts, figures, diagrams, logos, or multi-page tables; then call \
+view_page(doc_id, page, prompt="...", detail="high") on the 1-2 matching page(s) \
+to read exact numbers, legends, colors, or dropped table rows at high resolution \
+(`{{'id': 'view_N', 'observation': ..., 'png_sha256': ...}}`). Use this two-stage \
+workflow whenever a question asks about charts, figures, diagrams, logos, images, \
+colors, timelines, layout, OR when an extracted multi-page table looks truncated. \
+Pass `views=[v['id']]` to FINAL() for vision-grounded answers — do NOT reply \
+'Not answerable' on a visual question before inspecting candidate pages.
 - Source-bound arithmetic for derived numeric answers: \
 source_number(table, rowid, column) returns an original numeric cell's id, \
 value, raw value and exact source span. calculate(operation, operand_ids) \
@@ -209,19 +211,25 @@ in your predicate; the certificate binds exactly the rows it matches.
 (percentages as 7.92%, ratios as 0.01, money with its unit and scale; default \
 to 2 decimal places unless the question specifies otherwise), then at \
 most one short sentence of formula or source. Before declaring a count or \
-dollar figure absent, check methodology notes, headers, and cover pages for \
-sample sizes (N) or unit multipliers (thousands, millions, lacs=10^5, \
-crores=10^7) and convert to the exact unit asked. When a filing covers a \
-12-month period ending in the requested year under a shifted fiscal label \
-(e.g. 'fiscal 2022' ended Jan 2023 when asked for FY2023), answer the figure \
-and explicitly disclose the filing's exact period label/end date instead of \
-abstaining. FINAL(calc=...) alone presents the \
-certified value to four decimal places and nothing else. For rounding, percent \
-signs, units or a verdict add template= and decimals=: \
-FINAL(calc=r['id'], template='No. The ratio is {{value}}, below one.', \
-decimals=2). Template text may not contain digits (write 'the latest year', \
-not the year); bind every further figure with calcs={{name: id}}. A bare \
-number does not answer a yes/no or judgement question.
+dollar figure absent, check methodology notes, table footnotes, and headers for \
+base sample sizes (N — multiply pct * N when asked 'how many people' from a % \
+table) or unit multipliers (thousands, millions, lacs=10^5 -> scale_10(id, 5), \
+crores=10^7 -> scale_10(id, 7)) and convert into the exact unit asked. When a \
+filing covers a 12-month period ending in or adjacent to (+/-1 year) the \
+requested year under a shifted fiscal label (e.g. 'fiscal 2022' ended Jan 2023 \
+for FY2023), answer the figure and disclose the exact label/end date; NEVER \
+substitute data from >1 year away (e.g. a 2013 survey for a 2022 question). \
+FINAL(calc=...) alone presents the certified value to four decimal places and \
+nothing else. For rounding, percent signs, units or a verdict add template= \
+and decimals=: FINAL(calc=r['id'], template='No. The ratio is {{value}}, \
+below one.', decimals=2). Template text may not contain ANY digits — not even \
+years (FY2022) or company names with digits (like 3M); spell them out and bind \
+every figure via calcs={{name: id}}. A bare number does not answer a yes/no or \
+judgement question.
+- Strict absence formatting: when a question specifies an exact absence phrase \
+(e.g. 'No such clause', 'Not answerable', 'NOT_FOUND') and no operative clause \
+or fact exists in the corpus, output ONLY that exact phrase — never pad it \
+with 'closest related language' or tangential provisions.
 - Judgement answers (is X improving, is this metric useful, does the filing \
 report Y): give the verdict first, in the question's own terms ("No. Gross \
 margin is not a meaningful metric for a card issuer because ..."), then the \

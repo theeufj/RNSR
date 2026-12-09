@@ -144,6 +144,12 @@ def test_final_templates_cannot_introduce_replacement_numerals(template, values)
         render_calculations(template, values)
 
 
+def test_template_digit_error_names_offending_tokens():
+    with pytest.raises(ValueError, match="3M") as exc:
+        render_calculations("3M's FY2022 ratio is {value}.", {'value': '0.85'})
+    assert "FY2022" in str(exc.value)
+
+
 def test_parent_rounding_never_changes_raw_result(financial_registry):
     registry = financial_registry
     result = registry.calculate('divide', [source(registry, 5), source(registry, 7)])

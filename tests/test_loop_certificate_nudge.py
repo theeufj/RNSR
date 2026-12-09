@@ -44,4 +44,8 @@ def test_answer_form_gap_catches_raw_table_rows_and_double_negatives():
     assert answer_form_gap({"value": "The effective tax rate decreased by -3.0 percentage points."}, None) is not None
     assert answer_form_gap({"value": "The effective tax rate changed by -3.0 percentage points."}, None) is None
     assert answer_form_gap({"value": "$5,466.3 million in FY2017."}, None) is None
+    cuad_q = [("q1", "Highlight the parts (if any) related to Non-Disparagement. If the contract contains no such clause, answer exactly: No such clause.")]
+    hedged = "No express non-disparagement clause (no mention of disparagement). Closest language to be reviewed by a lawyer: Section 8.4."
+    assert answer_form_gap({"value": hedged}, None, questions=cuad_q) is not None
+    assert answer_form_gap({"value": "No such clause."}, None, questions=cuad_q) is None
 

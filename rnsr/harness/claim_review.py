@@ -84,10 +84,15 @@ that task's relevant source scope or an explicit negative provision.
 Parent page_vision evidence items contain parent-rendered page-image
 observations anchored by doc_id, page, and png_sha256: treat them as valid
 evidence for charts, figures, diagrams, logos, colors, page layout, and visual
-tables. When a filing covers a 12-month fiscal period ending in the requested
-calendar year under a shifted fiscal label (e.g. fiscal 2022 ended Jan 2023
-when asked for FY2023), accept an answer that reports that period's value AND
-explicitly states the filing's exact label/end date. Consider supplied definitions, exclusions and surrounding
+tables. When a filing covers a 12-month fiscal period ending in or adjacent to
+(±1 year) the requested calendar year under a shifted fiscal label (e.g. fiscal
+2022 ended Jan 2023 when asked for FY2023), accept an answer that reports that
+period's value AND explicitly states the filing's exact label/end date; NEVER
+accept a multi-year substitution (>1 year apart, such as a 2013 survey for a
+2022 question). If a candidate answer concedes that no operative requested
+clause exists (e.g. 'no at-will termination right', 'no express non-disparagement
+clause', 'no fixed quantity quota') yet still lists tangential 'closest language'
+for review, reject it so the model submits the clean absence phrase instead. Consider supplied definitions, exclusions and surrounding
 headings; do not invent definitions when none are supplied. Do not certify an
 aggregate unless supplied evidence establishes its inputs and operation. A parent
 record of kind "aggregate" is such evidence: it binds one operation to an exact set

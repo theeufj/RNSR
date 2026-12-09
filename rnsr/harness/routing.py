@@ -70,6 +70,16 @@ def select_mode(
     if any(_VISUAL_CUES.search(q or "") for q in questions):
         return "docdb"
 
+    from rnsr.harness.claim_requirements import DOMAIN_RUBRICS, extract_requirements
+
+    contract_req_ids = {spec["requirement_id"] for _, spec in DOMAIN_RUBRICS["contracts"]}
+    if any(
+        c["requirement_id"] in contract_req_ids
+        for q in questions
+        for c in extract_requirements(q or "")["checks"]
+    ):
+        return "docdb"
+
     n_tables = len(m.get("tables") or [])
     if any(_COMPLEX_CUES.search(q or "") for q in questions):
         if n_tables > 0 or total_chars > 50_000:

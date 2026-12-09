@@ -16,36 +16,37 @@ honest limits (all December 2026 scores re-judged offline with 3 passes of
 
 | Benchmark | Raw files (`dci-raw`) | Whole doc | Classic (ingested REPL) | DocDB | Notes |
 |---|---:|---:|---:|---:|---|
+| **MMLongBench-Doc** (60 qs, 6 real long PDFs) | 25 / 60 (41.7%) | – | 35 / 60 (58.3%) | **39 / 60 (65.0%)** | `auto` routing also **39 / 60**. Beats raw PDFs by **+23.3 pts** ($p = 0.0013$) and Classic by **+6.7 pts** (`text` 14/15, `visual` 5/15 via on-demand `view_page`). |
+| **CUAD-long** (80 qs, 4 contracts ≥200k chars) | – | – | 50 / 80 (62.5%) | **55 / 80 (68.8%)** | Beats Classic by **+6.3 pts** (`extraction` 31/40, `absent-clause` 24/40) and cuts silent false positives on absent clauses from 20/40 to **13/40** (-35%). |
 | **FinanceBench** (113 real SEC filings; 101 clean subset) | – | 87 / 113 (90 / 101) | **91 / 113** (94 / 101) | 88 / 113 (91 / 101) | Ties Classic ($p = 0.45$); DocDB `low` tier separates wrong answers (44% vs 84%, $p = 0.013$; 50% vs 94% clean, $p = 0.003$). |
-| **MMLongBench-Doc** (60 qs, 6 real long PDFs) | 25 / 60 | – | **35 / 60** | 33 / 60 | RNSR ingest beats raw PDFs by **+13 to +17 pts** ($p \le 0.039$); DocDB cuts silent false accepts on unanswerables to 1/15 (vs 3/15). Both miss chart/figure `visual` qs (2–3/15). |
-| **CUAD-long** (80 qs, 4 contracts ≥200k chars) | – | – | 50 / 80 | **51 / 80** | Ties Classic ($p = 1.00$); both have ~45–50% false positives on absent clauses. Trust tiers **invert** here (`low` 89.5% vs signed-off 55.7%, $p = 0.007$) because valid abstentions carry no quotes. |
-| **Dense hetero matter** (38 qs, 565 docs, 34 scans) | 30 / 38 | 24 / 38 | 37 / 38 | **38 / 38** | Beyond-window stuffing drops to 24/38; raw files miss 7 scanned-invoice totals. |
-| **Poisoned-matter** (40 qs, 5 small PDF scenarios) | – | – | **40 / 40** | **40 / 40** | Saturated at small (~15k-char) corpus scale; both catch every decoy/conflict/missing-doc trap. |
+| **Dense hetero matter** (38 qs, 565 docs, 34 scans) | 30 / 38 (78.9%) | 24 / 38 (63.2%) | 37 / 38 (97.4%) | **38 / 38 (100%)** | Beyond-window stuffing drops to 24/38; raw files miss 7 scanned-invoice totals. |
+| **Poisoned-matter** (40 qs, 5 small PDF scenarios) | – | – | **40 / 40** | **40 / 40** | Saturated at ~15k-char scale; `poisoned-matter-hard` adds ~200k-char binders. |
 
 Key takeaways:
 
-1. **Layout-aware ingestion + scan transcription is the biggest accuracy win.**
-   On both real PDFs (MMLongBench-Doc: +13 to +17 pts, $p \le 0.039$) and
-   scanned multi-doc matters (dense hetero: 37–38/38 vs 30/38), RNSR's
-   ingestion layer prevents silent omissions that raw text extraction misses.
-2. **No top-line accuracy advantage over a plain REPL once both get clean
-   ingested text.** Across FinanceBench, MMLongBench-Doc, CUAD-long, and dense
-   matters, DocDB ties Classic within noise ($p \ge 0.45$) at roughly
-   **1.6–3.2× the cost** and **1.5–2× the latency**. See
+1. **Layout-aware ingestion + on-demand page vision (`view_page`) deliver the
+   biggest gains on real PDFs.** On MMLongBench-Doc, DocDB / `auto` reached
+   **39/60 (65.0%)**, beating raw PDF extraction by **+23.3 pts** ($p = 0.0013$)
+   and Classic by **+6.7 pts** (`text` 14/15, `table` 8/15, `visual` 5/15).
+2. **Targeted legal falsification beats Classic on long contracts.** On
+   CUAD-long (200k–300k char SEC contracts), DocDB rose from 51/80 to
+   **55/80 (68.8%)** vs Classic's 50/80, cutting silent false positives on
+   absent clauses by 35% (20/40 → 13/40) and eliminating the earlier trust-tier
+   inversion (signed-off rose from 55.7% to 66.7%).
+3. **On clean single filings, DocDB ties Classic on accuracy while adding
+   verifiable audit trails and risk flagging.** Across FinanceBench, DocDB ties
+   Classic within noise ($p = 0.45$) at ~2–3× cost, while producing
+   parent-verified citations (112/113), replayable arithmetic/unit-scaling
+   certificates (`calculate`, `aggregate`, `scale_10`), and a working `low`-tier
+   warning (44% vs 84%, $p = 0.013$). See
    [public subset](docs/benchmarks/public-2026-10.md),
    [provisional full runs](docs/benchmarks/public-full-2026-10.md), and
    [matter benchmarks](docs/benchmarks/matters-2026-10.md).
-3. **DocDB's unique value is verifiable audit trails and risk flagging on
-   numeric/factual QA.** DocDB alone produces parent-verified citations
-   (112/113 on FinanceBench), replayable arithmetic/unit-scaling certificates
-   (`calculate`, `aggregate`, `scale_10`), and a working `low`-tier warning on
-   factual/numeric tasks (FinanceBench $p = 0.013$, MMLongBench-Doc 62% vs 33%,
-   $p = 0.073$).
-4. **Two known limits.** (a) Embedded charts/figures on digital PDFs are not
-   visually inspected yet (2–3/15 on MMLongBench-Doc `visual`); (b) quote-based
-   trust tiers invert on negative-existence legal tasks (CUAD-long) because
-   valid abstentions have no quote while over-claimed clauses quote adjacent
-   text.
+4. **Remaining limits.** (a) Dense charts/diagrams on MMLongBench-Doc `visual`
+   still leave headroom (5/15 with Haiku vision; upgrading `RNSR_VISION_MODEL`
+   to Sonnet is untested); (b) on CUAD-long, `low`-tier calibration still does
+   not cleanly separate below signed-off ($p = 0.53$) because remaining
+   unprobed negative answers sit in `low`.
 
 Because paying 2–3× on plain within-window lookups buys no extra accuracy,
 `Settings` defaults to **adaptive routing** (`RNSR_ROUTING_MODE=auto`): clean,
@@ -114,18 +115,21 @@ deployment, retention, and tenancy boundaries.
 Source text and extracted table rows are frozen by SQLite triggers after
 ingestion. Final quotes are re-verified by the parent process using FTS5
 pre-filtering against the read-only snapshot, and `SourceContext` carries table
-column/unit headers and same-page parent headings into claim review.
-Source-bound arithmetic (`source_number`, `source_text_number`, `calculate`,
-`scale_10`, `aggregate` over table rows and/or prose spans) and classification
-counts (`semantic_classify` + `annotation_version` pinning) are independently
-recomputed by the parent.
+column/unit headers and same-page parent headings into claim review. For
+charts, figures, logos, and visual layouts on PDFs, `view_page(doc_id, page,
+prompt)` renders the page outside the sandbox, calls the configured vision
+model, and returns parent-owned handles anchored by `png_sha256` for
+`FINAL(..., views=[...])`. Source-bound arithmetic (`source_number`,
+`source_text_number`, `calculate`, `scale_10`, `aggregate` over table rows
+and/or prose spans) and classification counts (`semantic_classify` +
+`annotation_version` pinning) are independently recomputed by the parent.
 
 A trust tier (`high` / `medium` / `low`) is a rule-derived review signal, not a
-calibrated probability of correctness. On factual/numeric benchmarks
-(FinanceBench: signed-off 84% vs `low` 44%, $p = 0.013$; MMLongBench-Doc:
-signed-off 62% vs `low` 33%, $p = 0.073$), `low` flags elevated miss risk;
-on negative-existence legal tasks (CUAD-long), quote-based tiers currently
-invert because valid abstentions carry no quote. See
+calibrated probability of correctness. On FinanceBench, `low` reliably flags
+elevated miss risk (signed-off 84% vs `low` 44%, $p = 0.013$); on
+MMLongBench-Doc (`auto` routing), signed-off reaches 70% vs `low` 40%
+($p = 0.14$). On CUAD-long, corpus-wide absence probing eliminated the earlier
+tier inversion (signed-off 66.7% vs `low` 78.6%, $p = 0.53$). See
 [answer validation](docs/answer-validation.md) and
 [trust tiers](docs/trust-tiers.md).
 

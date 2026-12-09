@@ -16,37 +16,39 @@ honest limits (all December 2026 scores re-judged offline with 3 passes of
 
 | Benchmark | Raw files (`dci-raw`) | Whole doc | Classic (ingested REPL) | DocDB | Notes |
 |---|---:|---:|---:|---:|---|
-| **MMLongBench-Doc** (60 qs, 6 real long PDFs) | 25 / 60 (41.7%) | – | 35 / 60 (58.3%) | **39 / 60 (65.0%)** | `auto` routing also **39 / 60** (Haiku sub/vision, $3.53–$3.60; all-Sonnet 37/60, $5.42). Beats raw PDFs by **+23.3 pts** ($p = 0.0013$) and Classic by **+6.7 pts**. |
-| **CUAD-long** (80 qs, 4 contracts ≥200k chars) | – | – | 50 / 80 (62.5%) | **55 / 80 (68.8%)** | Beats Classic by **+6.3 pts** (`extraction` 31/40, `absent-clause` 24/40) and cuts silent false positives on absent clauses from 20/40 to **13/40** (-35%). |
-| **FinanceBench** (113 real SEC filings; 101 clean subset) | – | 87 / 113 (90 / 101) | **91 / 113** (94 / 101) | 90 / 113 (92 / 101) | Ties Classic ($p = 1.00$; 93/113 vs 94/113 under 6-entry rounding overlay; all-Sonnet $11.02; Haiku sub 88/113 at $8.85 with `low`-tier separation $p = 0.013$). |
+| **CUAD-long** (80 qs, 4 contracts ≥200k chars) | – | – | 50 / 80 (62.5%) | **62 / 80 (77.5%)** | Beats Classic by **+15.0 pts** ($p = 0.0042$ exact McNemar; `extraction` 33/40, `absent-clause` 29/40) and cuts silent false positives in half (20/40 → **10/40**). |
+| **MMLongBench-Doc** (60 qs, 6 real long PDFs) | 25 / 60 (41.7%) | – | 35 / 60 (58.3%) | **41 / 60 (68.3%)** | Two-stage parallel `view_pages` + high-DPI zoom: beats raw PDFs by **+26.7 pts** ($p = 0.0009$), Classic by **+10.0 pts** ($p = 0.070$), and DocDB v1 by **+13.3 pts** ($p = 0.0215$). |
+| **FinanceBench** (113 real SEC filings; 101 clean subset) | – | 87 / 113 (90 / 101) | **91 / 113** (94 / 101) | 90 / 113 (92 / 101) | Ties Classic ($p = 1.00$; 93/113 vs 94/113 under 6-entry rounding overlay; 0 genuine factual errors on clean 101). |
 | **Dense hetero matter** (38 qs, 565 docs, 34 scans) | 30 / 38 (78.9%) | 24 / 38 (63.2%) | 37 / 38 (97.4%) | **38 / 38 (100%)** | Beyond-window stuffing drops to 24/38; raw files miss 7 scanned-invoice totals. |
 | **Poisoned-matter / hard** (40 qs, 5 scenarios up to ~120k chars) | – | – | **40 / 40** | **40 / 40** | Both catch every decoy/conflict/missing-doc/table trap; DocDB adds 0 `low` false alarms (28 high, 12 medium). |
 
 Key takeaways:
 
-1. **Layout-aware ingestion + on-demand page vision (`view_page`) deliver the
-   biggest gains on real PDFs.** On MMLongBench-Doc, DocDB / `auto` reached
-   **39/60 (65.0%)**, beating raw PDF extraction by **+23.3 pts** ($p = 0.0013$)
-   and Classic by **+6.7 pts** (`text` 14/15, `table` 8/15, `visual` 5/15).
-2. **Targeted legal falsification beats Classic on long contracts.** On
-   CUAD-long (200k–300k char SEC contracts), DocDB rose from 51/80 to
-   **55/80 (68.8%)** vs Classic's 50/80, cutting silent false positives on
-   absent clauses by 35% (20/40 → 13/40) and eliminating the earlier trust-tier
-   inversion (signed-off rose from 55.7% to 66.7%).
-3. **On clean single filings, DocDB ties Classic on accuracy while adding
-   verifiable audit trails and risk flagging.** Across FinanceBench, DocDB ties
-   Classic within noise ($p = 0.45$) at ~2–3× cost, while producing
-   parent-verified citations (112/113), replayable arithmetic/unit-scaling
-   certificates (`calculate`, `aggregate`, `scale_10`), and a working `low`-tier
-   warning (44% vs 84%, $p = 0.013$). See
-   [public subset](docs/benchmarks/public-2026-10.md),
+1. **DocDB beats a plain REPL on hard legal and multimodal PDF benchmarks.**
+   On **CUAD-long** (200k–300k char SEC contracts), legal falsification rubrics
+   plus strict no-hedging absence enforcement raised DocDB from 51/80 to
+   **62/80 (77.5%)**, beating Classic by **+15.0 pts** ($p = 0.0042$) and
+   cutting silent false positives in half (20/40 → 10/40). On
+   **MMLongBench-Doc** (real long multimodal PDFs), layout-aware ingestion plus
+   two-stage parallel `view_pages` / high-DPI `view_page` raised DocDB from
+   33/60 to **41/60 (68.3%)**, beating raw PDFs by **+26.7 pts** ($p = 0.0009$)
+   and Classic by **+10.0 pts** ($p = 0.070$).
+2. **On clean single SEC filings, DocDB ties Classic while adding full
+   auditability.** Across FinanceBench, DocDB ties Classic within noise
+   (93/113 vs 94/113 under the 6-entry rounding overlay, $p = 1.00$; zero
+   genuine factual errors on the 101 clean questions) while producing
+   parent-verified citations (112/113) and replayable arithmetic/unit-scaling
+   certificates (`calculate`, `aggregate`, `scale_10`). Offending-token template
+   diagnostics cut template retry rejections in half (103 → 50), reducing cost
+   and latency by ~12–18%. See [public subset](docs/benchmarks/public-2026-10.md),
    [provisional full runs](docs/benchmarks/public-full-2026-10.md), and
    [matter benchmarks](docs/benchmarks/matters-2026-10.md).
-4. **Remaining limits.** (a) Dense charts/diagrams on MMLongBench-Doc `visual`
-   still leave headroom (5/15 with Haiku vision, 4/15 with all-Sonnet at +50%
-   cost); (b) on CUAD-long, `low`-tier calibration still does not cleanly
-   separate below signed-off ($p = 0.53$) because remaining unprobed negative
-   answers sit in `low`.
+3. **Remaining limits.** (a) Dense multi-panel charts/screenshots on
+   MMLongBench-Doc `visual` still leave headroom (6/15); (b) DocDB costs
+   roughly 2–3× Classic (`$8.22` vs `$4.16` on CUAD-long, `$4.22` vs `$1.38`
+   on MMLongBench-Doc, `$9.67–$11.02` vs `$2.74` on FinanceBench); (c) on
+   CUAD-long, `low`-tier calibration still does not separate below signed-off
+   ($p = 0.50$).
 
 Because paying 2–3× on plain within-window lookups buys no extra accuracy,
 `Settings` defaults to **adaptive routing** (`RNSR_ROUTING_MODE=auto`): clean,

@@ -164,17 +164,20 @@ template='...' and decimals=2 (or FINAL_CALCS), or classification={{...}} \
 FINAL(answer, views=[v['id']]) (optionally with quotes=[...]). For batches, \
 FINAL_BATCH(answers, quotes=..., calcs=..., classifications=...) binds each \
 field cleanly.
-- On-demand page vision: \
-view_pages(doc_id, pages, prompt="...", detail="fast") scans up to 24 1-indexed \
-pages in parallel in ONE call (cheap fast triage) to locate which page(s) hold \
-charts, figures, diagrams, logos, or multi-page tables; then call \
-view_page(doc_id, page, prompt="...", detail="high") on the 1-2 matching page(s) \
-to read exact numbers, legends, colors, or dropped table rows at high resolution \
-(`{{'id': 'view_N', 'observation': ..., 'png_sha256': ...}}`). Use this two-stage \
-workflow whenever a question asks about charts, figures, diagrams, logos, images, \
-colors, timelines, layout, OR when an extracted multi-page table looks truncated. \
-Pass `views=[v['id']]` to FINAL() for vision-grounded answers — do NOT reply \
-'Not answerable' on a visual question before inspecting candidate pages.
+- On-demand page vision & multimodal visual retrieval: \
+search_pages(query, doc_id=None, k=5) searches rendered PDF page images via \
+multimodal embeddings (cached once per PDF) and returns the top-k matching \
+`[{{'doc_id', 'page', 'score'}}]` pages directly in milliseconds. For chart, \
+figure, diagram, logo, image, color, timeline, or layout questions, call \
+search_pages() FIRST to jump straight to the exact page(s), then call \
+view_page(doc_id, page, prompt="...", detail="high") on the top 1-3 page(s) to \
+read exact numbers, legends, colors, or dropped table rows at high resolution \
+(`{{'id': 'view_N', 'observation': ..., 'png_sha256': ...}}`). Use \
+view_pages(doc_id, pages, prompt="...", detail="fast") (up to 24 pages in \
+parallel) when you must count or check EVERY page across a document (e.g. \
+"how many figures in total"). Pass `views=[v['id']]` to FINAL() for \
+vision-grounded answers — never reply 'Not answerable' on a visual question \
+without inspecting the matching page(s).
 - Source-bound arithmetic for derived numeric answers: \
 source_number(table, rowid, column) returns an original numeric cell's id, \
 value, raw value and exact source span. calculate(operation, operand_ids) \

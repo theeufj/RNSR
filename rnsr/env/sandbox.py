@@ -36,6 +36,8 @@ if TYPE_CHECKING:
     from rnsr.env.verify import Verifier
 
 _PDFIUM_LOCK = threading.Lock()
+_PAGE_EMBED_LOCKS: dict[str, threading.Lock] = {}
+_PAGE_EMBED_LOCKS_GUARD = threading.Lock()
 
 # op payload -> response body; e.g. {"op": "llm_batch", ...} -> {"results": [...]}
 RpcHandler = Callable[[dict], Awaitable[dict]]
@@ -206,7 +208,7 @@ class SandboxedRepl:
                     if reply.get("kind") == "rpc":
                         rpc_count += 1
                         if (pause_provider_rpc_timeout
-                                and reply.get("op") in {"llm_batch", "annotate", "classify", "semantic_search", "page_vision", "page_vision_batch"}):
+                                and reply.get("op") in {"llm_batch", "annotate", "classify", "semantic_search", "page_vision", "page_vision_batch", "search_pages"}):
                             remaining_local_s = deadline - time.monotonic()
                             if remaining_local_s <= 0:
                                 raise TimeoutError
@@ -255,6 +257,8 @@ class SandboxedRepl:
                 body = await self._page_vision(request)
             elif op == "page_vision_batch":
                 body = await self._page_vision_batch(request)
+            elif op == "search_pages":
+                body = await self._search_pages(request)
             else:
                 handler = self.rpc_handlers.get(op)
                 if handler is None:
@@ -392,6 +396,79 @@ class SandboxedRepl:
 
         results = await asyncio.gather(*(one(p) for p in pages))
         return {"result": list(results)}
+
+    async def _search_pages(self, request: dict) -> dict:
+        """Multimodal visual page retrieval backed by ``<corpus>.vec.db``."""
+        if self._corpus is None:
+            raise ValueError("search_pages requires a docdb session")
+        embed_handler = self.rpc_handlers.get("embed")
+        embed_img_handler = self.rpc_handlers.get("embed_images")
+        if embed_handler is None or embed_img_handler is None:
+            raise RuntimeError("search_pages requires a multimodal embed provider (e.g. gemini-embedding-2)")
+        query = request.get("query")
+        doc_id = request.get("doc_id")
+        k = request.get("k", 5)
+        if not isinstance(query, str) or not query.strip():
+            raise ValueError("search_pages requires non-empty query text")
+        if doc_id is not None and (not isinstance(doc_id, str) or not doc_id):
+            raise ValueError("search_pages doc_id must be a non-empty string or None")
+        if isinstance(k, bool) or not isinstance(k, int) or not 1 <= k <= 50:
+            raise ValueError("search_pages k must be an integer between 1 and 50")
+
+        import base64
+        import concurrent.futures
+
+        from rnsr.db.artifact import CorpusDB
+        from rnsr.env.page_embeddings import PageEmbeddingStore
+
+        loop = asyncio.get_running_loop()
+        cancelled = threading.Event()
+        corpus_path = self._corpus.path
+        vec_path = corpus_path.with_suffix(".vec.db")
+        model = str(self._init_options.get("embed_model") or "role:embed")
+
+        def call_parent(payload: dict) -> dict:
+            handler = embed_img_handler if payload["op"] == "embed_images" else embed_handler
+            if cancelled.is_set():
+                raise RuntimeError("search_pages cancelled")
+            future: concurrent.futures.Future[dict[str, Any]] = asyncio.run_coroutine_threadsafe(
+                cast(Any, handler(payload)), loop
+            )
+            while not cancelled.is_set():
+                try:
+                    return future.result(timeout=0.1)
+                except concurrent.futures.TimeoutError:
+                    pass
+            future.cancel()
+            raise RuntimeError("search_pages cancelled")
+
+        def embed_images_sync(pngs: list[bytes]) -> list[list[float]]:
+            b64s = [base64.b64encode(b).decode("ascii") for b in pngs]
+            return call_parent({"op": "embed_images", "images_b64": b64s})["vectors"]
+
+        def run():
+            with _PAGE_EMBED_LOCKS_GUARD:
+                vec_lock = _PAGE_EMBED_LOCKS.setdefault(str(vec_path), threading.Lock())
+            with vec_lock, CorpusDB(corpus_path, mode="ro") as corpus:
+                vec_conn = sqlite3.connect(str(vec_path))
+                try:
+                    vec_conn.execute("PRAGMA busy_timeout=30000")
+                    vec_conn.execute("PRAGMA journal_mode=WAL")
+                    store = PageEmbeddingStore(corpus.conn, vec_conn)
+                    stats = store.ensure(
+                        embed_images_sync, model, doc_id=doc_id, render_lock=_PDFIUM_LOCK
+                    )
+                    qvec = call_parent({"op": "embed", "texts": [query.strip()]})["vectors"][0]
+                    hits = store.search(qvec, model=model, doc_id=doc_id, k=k)
+                    return {"result": hits, "stats": stats}
+                finally:
+                    vec_conn.close()
+
+        try:
+            return await asyncio.to_thread(run)
+        except BaseException:
+            cancelled.set()
+            raise
 
     async def _semantic_search(self, request: dict) -> dict:
         """Parent-owned rung-4 vector search backed by a persistent ``<corpus>.vec.db`` sidecar."""

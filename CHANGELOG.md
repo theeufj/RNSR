@@ -163,6 +163,17 @@
     falsification queries to `"docdb"` in `select_mode` (`auto` routing), and
     named offending digit tokens (`3M`, `FY2022`) in `render_calculations`
     `ValueError` messages to cut wasted template-retry iterations.
+- Multimodal page embeddings (`search_pages`) & sidecar-safe RAG baselines:
+  - Added `GeminiClient.embed_images` (`rnsr/llm/gemini_client.py`) and
+    `PageEmbeddingStore` (`rnsr/env/page_embeddings.py`), exposed as
+    `search_pages(query, doc_id=None, k=5)` in the sandboxed REPL: lazily
+    embeds rendered PDF page images via `gemini-embedding-2` into
+    `<corpus>.vec.db` (cached once per PDF, thread-safe with `_PDFIUM_LOCK`),
+    letting DocDB jump straight to chart/figure/diagram pages before high-DPI
+    `view_page(..., detail="high")`.
+  - Updated `vector-rag` (`rnsr/eval/baselines/rag.py`) to open `corpus.db`
+    read-only and persist embeddings in the `<corpus>.vec.db` WAL sidecar
+    under a per-corpus lock.
 
 ### Prior October 2026 changes (included in 1.0.0rc1)
 

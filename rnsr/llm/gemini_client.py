@@ -72,6 +72,31 @@ class GeminiClient:
                 f"embedding count mismatch: {len(texts)} texts -> {len(vectors)} vectors")
         return vectors
 
+    async def embed_images(self, images_png: list[bytes], *, model: str) -> list[list[float]]:
+        """Multimodal page-image embeddings (gemini-embedding-2 unified space)."""
+        import asyncio
+
+        from google.genai import types
+
+        sem = asyncio.Semaphore(8)
+
+        async def one(png: bytes) -> list[float]:
+            async with sem:
+                resp = await self._client.aio.models.embed_content(
+                    model=model,
+                    contents=types.Part.from_bytes(data=png, mime_type="image/png"),
+                )
+                embs = resp.embeddings or []
+                if not embs or embs[0].values is None:
+                    raise RuntimeError("gemini embed_content returned no image embedding values")
+                return list(embs[0].values)
+
+        vectors = list(await asyncio.gather(*(one(b) for b in images_png)))
+        if len(vectors) != len(images_png):
+            raise RuntimeError(
+                f"image embedding count mismatch: {len(images_png)} images -> {len(vectors)} vectors")
+        return vectors
+
     async def vision(self, prompt, image_png, *, model, max_tokens=4096):
         from google.genai import types
 

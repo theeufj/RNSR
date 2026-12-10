@@ -343,7 +343,27 @@ class RootRunner:
                              cost_usd=round(resp.usage.cost_usd, 6))
             return {"observation": resp.text, "model": resp.model}
 
-        return {"llm_batch": llm_batch, "log": log_event, "embed": embed, "vision": vision}
+        async def embed_images(request: dict) -> dict:
+            if self.embed_client is None or not hasattr(self.embed_client, "embed_images"):
+                raise RuntimeError("configured embed client does not support multimodal image embeddings")
+            import base64
+
+            from rnsr.llm.base import Usage
+
+            images_b64 = request["images_b64"]
+            pngs = [base64.b64decode(b) for b in images_b64]
+            ledger.reserve_sub_call()
+            vectors = await self.embed_client.embed_images(pngs, model=self.embed_model)
+            # Gemini Embedding 2 image pricing: $0.00012 per image (~258 tokens)
+            est_cost = round(len(pngs) * 0.00012, 6)
+            usage = Usage(input_tokens=len(pngs) * 258, output_tokens=0, cost_usd=est_cost)
+            ledger.add_usage(usage)
+            trajectory.event("page_embed_batch", n=len(pngs),
+                             model=self.embed_model, cost_usd=est_cost)
+            return {"vectors": vectors}
+
+        return {"llm_batch": llm_batch, "log": log_event, "embed": embed,
+                "embed_images": embed_images, "vision": vision}
 
     def _apply_loop_controls(self, cell, observation: str, state: LoopState,
                              ledger: BudgetLedger, trajectory: TrajectoryWriter) -> str:

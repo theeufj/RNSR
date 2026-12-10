@@ -346,6 +346,16 @@ def build_namespace(corpus_db: str, child, init_msg: dict) -> dict:
                           'pages': list(pages), 'prompt': prompt, 'dpi': dpi,
                           'detail': detail})['result']
 
+    def search_pages(query, doc_id=None, k=5):
+        """Multimodal visual page search over rendered PDF page images.
+
+        Returns top-k [{'doc_id': ..., 'page': int, 'score': float}] directly
+        for charts, figures, diagrams, logos, and visual tables (cached once per
+        corpus in <corpus>.vec.db). Follow up with view_page(..., detail='high').
+        """
+        return child.rpc({'op': 'search_pages', 'query': query,
+                          'doc_id': doc_id, 'k': k})['result']
+
     def table_groups(min_overlap: float = 0.75) -> list[dict]:
         """Cluster extracted tables by normalized non-annotation header similarity.
 
@@ -463,6 +473,7 @@ def build_namespace(corpus_db: str, child, init_msg: dict) -> dict:
         "scale_10": scale_10,
         "view_page": view_page,
         "view_pages": view_pages,
+        "search_pages": search_pages,
         "aggregate": aggregate,
         "calculate_financial": calculate_financial,
         "calculation": calculation,

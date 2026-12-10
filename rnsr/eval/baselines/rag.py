@@ -5,6 +5,8 @@ from pathlib import Path
 
 from rnsr.eval.datasets.base import EvalItem
 
+_VEC_LOCKS: dict[str, object] = {}
+
 _RERANK_PROMPT = """\
 Question: {question}
 
@@ -40,7 +42,9 @@ async def rag_answer(item: EvalItem, system: str, corpus_path: Path, runner,
     from rnsr.harness.loop import QueryResult
 
     # check_same_thread=False: the embedding build runs in a worker thread
-    conn = sqlite3.connect(corpus_path, check_same_thread=False)
+    ro_uri = Path(corpus_path).resolve().as_uri() + "?mode=ro"
+    conn = sqlite3.connect(ro_uri if system != "graph-rag" else corpus_path,
+                           uri=(system != "graph-rag"), check_same_thread=False)
     spend = {"usd": 0.0, "sub": 0}
     try:
         if system == "graph-rag":
@@ -116,17 +120,29 @@ async def rag_answer(item: EvalItem, system: str, corpus_path: Path, runner,
 
             from rnsr.env.embeddings import EmbeddingStore
 
-            store = EmbeddingStore(conn)
+            vec_path = Path(corpus_path).with_suffix(".vec.db")
+            lock = _VEC_LOCKS.get(str(vec_path))
+            if not isinstance(lock, _aio.Lock):
+                lock = _aio.Lock()
+                _VEC_LOCKS[str(vec_path)] = lock
+            async with lock:
+                vec_conn = sqlite3.connect(str(vec_path), check_same_thread=False)
+                try:
+                    vec_conn.execute("PRAGMA busy_timeout=30000")
+                    vec_conn.execute("PRAGMA journal_mode=WAL")
+                    store = EmbeddingStore(conn, cache_conn=vec_conn)
 
-            def embed_sync(texts: list[str]) -> list[list[float]]:
-                return _aio.run(runner.embed_client.embed(
-                    texts, model=runner.embed_model))
+                    def embed_sync(texts: list[str]) -> list[list[float]]:
+                        return _aio.run(runner.embed_client.embed(
+                            texts, model=runner.embed_model))
 
-            # ensure() is sync and batch-heavy; keep the event loop free
-            await _aio.to_thread(store.ensure, embed_sync, runner.embed_model)
-            qvec = (await runner.embed_client.embed(
-                [item.question], model=runner.embed_model))[0]
-            scored = store.knn(qvec, k=k)
+                    # ensure() is sync and batch-heavy; keep the event loop free
+                    await _aio.to_thread(store.ensure, embed_sync, runner.embed_model)
+                    qvec = (await runner.embed_client.embed(
+                        [item.question], model=runner.embed_model))[0]
+                    scored = store.knn(qvec, k=k)
+                finally:
+                    vec_conn.close()
             rows = {r[0]: r for r in conn.execute(
                 "SELECT chunk_id, doc_id, text FROM chunks WHERE chunk_id IN "
                 f"({','.join('?' * len(scored))})", [c for c, _ in scored])}

@@ -14,37 +14,39 @@
 \maketitle
 
 \begin{abstract}
-In January 2026 we designed the Recursive Neural-Symbolic Retriever (RNSR) around a central bet: deep questions over long, messy documents require reconstructing each document's section hierarchy---even for headingless documents---and having a language model navigate that tree from a REPL. We built that system, deleted it in July, replaced it with a deterministic relational-and-verification harness (RNSR \texttt{docdb}), and evaluated it against single-shot retrieval, long-context prompting, and a plain Python REPL agent (\emph{Classic}). This paper reports the complete empirical record, including all 150 public FinanceBench filings and two cold, frozen held-out evaluations with matched all-Sonnet controls.
+In January 2026 we designed the Recursive Neural-Symbolic Retriever (RNSR) around a central bet: deep questions over long, messy documents require reconstructing each document's section hierarchy---even for headingless documents---and having a language model navigate that tree from a REPL. We built that system, deleted it in July, replaced it with a deterministic relational-and-verification harness (RNSR \texttt{docdb}), and evaluated it against our single-shot retrieval baselines, long-context prompting, and a plain Python REPL agent (\emph{Classic}). This paper reports the complete empirical record, including all 150 public FinanceBench questions (over 84 SEC filings) and two cold, frozen held-out evaluations with matched all-Sonnet controls.
 
-Three findings stand out. First, precomputed document trees and typed relational tables gave \textbf{no accuracy advantage} on clean text over a plain REPL reading the same ingested text: across all 150 FinanceBench filings, RNSR scores 82.7\% (124/150, counting three corpus-health blocks as misses) versus Classic's 85.3\% (128/150, $p = 0.34$) at roughly four times the cost (\$0.091 vs.\ \$0.023/query). Second, both REPL agents beat BM25, dense vector, and LLM-reranked RAG by \textbf{18 to 41 percentage points} ($p \le 0.019$ everywhere; $p \le 0.0005$ on FinanceBench and CUAD dev), and layout-aware ingestion plus on-demand page vision generalize cleanly: on 60 completely unseen multimodal PDF questions (12 unseen PDFs), frozen RNSR scores \textbf{81.7\% (49/60)} versus Classic's 68.3\% (41/60, $p = 0.057$), winning visual questions \textbf{14/15 vs.\ 6/15}. Third, cold held-out testing exposed both a legal precision--recall trade-off (100 unseen CUAD questions: absent-clause false alarms fell 29\%, from 28/50 to 20/50, while extraction recall dropped from 44/50 to 36/50 for a 65\% vs.\ 66\% tie) and the failure of hand-coded trust tiers (AUROC 0.35--0.55). Replacing hand-coded tiers with a calibrated selective-answering head plus a \$0.0008/query Sufficient-Context autorater achieved \textbf{0.780 AUROC} on held-out CUAD and \textbf{0.705 AUROC} on held-out MMLongBench-Doc under strict dev$\to$held-out transfer, lifting selective accuracy at 50\% coverage to \textbf{86--90\%}.
+Three findings survive held-out scrutiny. First, precomputed document trees and typed relational tables gave \textbf{no accuracy advantage} on clean text over a plain REPL reading the same ingested text: across all 150 FinanceBench questions, DocDB scores 82.7\% (124/150, counting three corpus-health refusals as misses) versus Classic's 85.3\% (128/150, $p = 0.34$) at roughly four times the query-time LLM spend (\$0.091 vs.\ \$0.023/query). Second, while DocDB beat our single-shot RAG baselines by 18 to 41 percentage points on development splits (clearing Bonferroni $\alpha = 0.005$ on FinanceBench and CUAD dev), that gap \textbf{did not hold on shorter unseen contracts}: on 100 cold held-out CUAD questions (100k--199k chars vs.\ $\ge 200$k on dev), Vector-RAG scored 64.0\%, Classic 66.0\%, and DocDB 65.0\% ($p = 1.00$), with DocDB shifting the precision--recall operating point (absent clauses $+8/-1$, $p = 0.039$; extraction $+0/-8$, $p = 0.0078$) rather than improving accuracy. On 60 unseen multimodal PDF questions (12 untouched PDFs), on-demand page vision showed a strong directional advantage on visual items (14/15 vs.\ 6/15, $+8/-0$, $p = 0.0078$; overall 49/60 vs.\ 41/60, $p = 0.057$). Third, hand-coded trust tiers failed to rank errors reliably (AUROC 0.35--0.55); replacing them with an L2-regularized selective-answering ranker trained on dev features before held-out execution raised ranking AUROC to \textbf{0.780} on held-out CUAD, \textbf{0.705} on held-out MMLongBench-Doc, and \textbf{0.622} (5-fold OOF) on FinanceBench---with deterministic verification features alone outperforming a 1-shot LLM autorater alone on every split, while raw probability calibration (Brier/ECE) still degrades under cross-split base-rate shift.
 \end{abstract}
 
 \section{Introduction}
-The January 2026 design report for this project argued that chunk-based retrieval-augmented generation (RAG) strips documents of hierarchy and that retrieval should become tree navigation inside a Recursive Language Model (RLM) REPL~\cite{zhang2025rlm}. For documents lacking headings, it proposed a latent ingestion pipeline combining XY-cuts, font-size histograms, layout analysis, and semantic boundary splitting. We built that system starting 24 January 2026 and deleted it on 2 July 2026, replacing it with a deterministic SQLite-and-verification harness where source text is never evicted or replaced by summaries.
+The January 2026 design report for this project argued that chunk-based retrieval-augmented generation (RAG) strips documents of hierarchy and that retrieval should become tree navigation inside a Recursive Language Model (RLM) REPL~\cite{zhang2025rlm}. We built that system starting 24 January 2026 and deleted it on 2 July 2026, replacing it with a deterministic SQLite-and-verification harness where source text is never evicted or replaced by summaries.
 
-This paper reports eleven months of measurements and makes four contributions: (1) complete public-benchmark accounting across all 150 FinanceBench filings, CUAD-long, and MMLongBench-Doc against BM25, dense vector, and reranked RAG; (2) cold, frozen held-out evaluations on unseen legal contracts and unseen multimodal PDFs with matched all-Sonnet controls; (3) calibrated selective answering evaluated by cross-split AUROC and AURC; and (4) an honest post-mortem of engineering, measurement, and prior-art lessons (including the VLDB 2025 \emph{DocDB} name collision~\cite{li2025docdb}).
+This paper reports eleven months of measurements and makes four contributions: (1) complete public-benchmark accounting across all 150 FinanceBench questions (84 filings), CUAD-long, and MMLongBench-Doc against our single-shot RAG baselines; (2) cold, frozen held-out evaluations on unseen legal contracts and unseen multimodal PDFs with matched all-Sonnet controls and slice-level McNemar tests; (3) a selective-answering ranker evaluated with bootstrap 95\% confidence intervals, component ablations (deterministic features vs.\ 1-shot autorater), and Brier/ECE calibration audits; and (4) an honest post-mortem of negative ablations, measurement bugs, and prior art (including the VLDB 2025 \emph{DocDB} name collision~\cite{li2025docdb}).
 
 \section{System Evolution}
 \paragraph{Tree navigator (Jan--Jun 2026).} Followed the January blueprint with a skeleton tree, Tree of Thoughts traversal~\cite{yao2023tot}, and a knowledge graph. Early README figures rested on tiny samples; on multi-document aggregations, node summaries silently evicted qualifiers and exact values.
 
-\paragraph{RNSR verified harness (Jul--Dec 2026).} Kept layout-aware ingestion (Docling) and the sandboxed Python REPL, while making ingestion deterministic and zero-LLM: frozen page text, FTS5 chunks, typed SQLite tables with \texttt{\_row\_kind} classification, and a \texttt{figures} bounding-box index. Post-draft verification adds parent-replayed arithmetic and exact power-of-10 unit scaling (\texttt{calculate}, \texttt{aggregate}, \texttt{scale\_10}), header-aware claim review, corpus-wide negative search audits, on-demand page vision (\texttt{view\_page}, \texttt{view\_pages}, 300-DPI \texttt{view\_region}, multi-image \texttt{compare\_pages}), \texttt{gemini-embedding-2} multimodal page embeddings (\texttt{search\_pages}), and a calibrated selective-answering head. Unlike Li et al.'s VLDB 2025 \emph{DocDB}~\cite{li2025docdb} and LLM-operator systems (DocETL, LOTUS, ZenDB), RNSR spends zero LLM calls during ingestion.
+\paragraph{RNSR verified harness (Jul--Dec 2026).} Kept layout-aware ingestion (Docling) and the sandboxed Python REPL, while making ingestion deterministic and zero-LLM: frozen page text, FTS5 chunks, typed SQLite tables with \texttt{\_row\_kind} classification, and a \texttt{figures} bounding-box index. Post-draft verification adds parent-replayed arithmetic and exact power-of-10 unit scaling (\texttt{calculate}, \texttt{aggregate}, \texttt{scale\_10}), header-aware claim review, corpus-wide negative search audits, on-demand page vision (\texttt{view\_page}, \texttt{view\_pages}, 300-DPI \texttt{view\_region}, multi-image \texttt{compare\_pages}), \texttt{gemini-embedding-2} multimodal page embeddings (\texttt{search\_pages}), and a selective-answering ranker. Unlike Li et al.'s VLDB 2025 \emph{DocDB}~\cite{li2025docdb} and LLM-operator systems (DocETL, LOTUS, ZenDB), RNSR spends zero LLM calls during ingestion.
 
 \section{Experimental Protocol}
-All arms use \texttt{claude-sonnet-5-5} as root model and share the identical ingested corpus (except \emph{Raw files}, which uses fast text extraction without Docling/OCR). On cold held-out splits (CUAD-long Held-Out 100, MMLongBench-Doc Held-Out 60, and the 37 recovered FinanceBench questions), the codebase was frozen at commit \texttt{267bdae} (with \texttt{.pdf} suffix recovery at \texttt{e9b2d0b}) and \textbf{both Classic and DocDB ran with identical all-Sonnet 5.5 settings}. Earlier dev baselines used \texttt{claude-haiku-5-5} for sub-calls; Haiku-sub DocDB runs are reported alongside Sonnet-sub runs. All answers are scored uniformly via strict scalar matching, deterministic normalisation, a transparent six-entry FinanceBench rounding overlay, and three passes of \texttt{gemini-3.8-flash} majority voting (2,000-token output budget, zero failed calls). Paired comparisons use exact two-sided McNemar tests (Bonferroni threshold $\alpha \approx 0.005$ across ~10 primary tests).
+All arms use \texttt{claude-sonnet-5-5} as root model and share the identical ingested corpus (except \emph{Raw files}, which uses fast text extraction without Docling/OCR). Our BM25-RAG ($k=12$) and Rerank-RAG ($60\to 12$ via 60 sub-model calls) arms are deliberately simple single-shot baselines rather than tuned production RAG stacks. On cold held-out splits (CUAD-long Held-Out 100, MMLongBench-Doc Held-Out 60, and the 37 recovered FinanceBench questions), the codebase was frozen at commit \texttt{267bdae} (with \texttt{.pdf} suffix recovery at \texttt{e9b2d0b}) and \textbf{both Classic and DocDB ran with identical all-Sonnet 5.5 settings}. Earlier dev baselines used \texttt{claude-haiku-5-5} for sub-calls; Haiku-sub DocDB runs are shown alongside Sonnet-sub runs.
+
+Reported per-query costs measure \textbf{query-time LLM API spend only}, excluding one-time Docling/OCR ingestion, one-time \texttt{.vec.db} embedding cost, and evaluation judge spend (logged separately). All answers are scored uniformly via strict scalar matching, deterministic normalisation, a transparent six-entry FinanceBench rounding overlay, and three passes of \texttt{gemini-3.8-flash} majority voting (2,000-token output budget, zero failed calls). Paired comparisons use exact two-sided McNemar tests; across ~10 primary tests, our conservative Bonferroni threshold is $\alpha = 0.005$.
 
 \section{Results}
 
-\subsection{FinanceBench (Full 150/150) and the RAG Gap}
-Recovering 20 rotted IR links via PatronusAI's canonical GitHub PDF mirror and appending \texttt{.pdf} to 10 extensionless SEC UUID filings accounted for all 150 public FinanceBench~\cite{islam2023financebench} questions (single-filing setting). Table~\ref{tab:fb} shows that single-shot BM25-RAG barely clears the closed-book memory floor (41.6\% vs.\ 40.7\%) and both RAG arms trail DocDB by 24--41 points ($p < 0.0001$). Conversely, Classic REPL ties DocDB across all 150 questions (85.3\% vs.\ 82.7\%, $p = 0.34$; 125 vs.\ 124 on the 147 non-blocked filings) at one-quarter the cost. On the 101 unambiguous filings (excluding 12 disputed golds missed by all reading arms), DocDB made zero genuine factual errors.
+\subsection{FinanceBench (150 Questions over 84 Filings) and Single-Shot Baselines}
+Recovering 20 rotted IR links via PatronusAI's canonical GitHub PDF mirror and appending \texttt{.pdf} to 10 extensionless SEC UUID filings accounted for all 150 public FinanceBench~\cite{islam2023financebench} questions across 84 filings (single-filing setting). Table~\ref{tab:fb} shows that our single-shot BM25-RAG baseline barely clears the closed-book floor (41.6\% vs.\ 40.7\%) and both tested RAG baselines trail DocDB by 24--41 points on the 113-question slice ($p < 0.0001$). Conversely, Classic REPL ties DocDB across all 150 questions (85.3\% vs.\ 82.7\%, $p = 0.34$; 125 vs.\ 124 on the 147 non-blocked questions) at one-quarter the query-time LLM spend. On the 101 unambiguous questions, DocDB made zero genuine factual errors.
 
 \begin{table}[t]
 \centering
-\caption{FinanceBench (single-filing setting, 3-pass Gemini 3.8 Flash judge, 6-entry rounding overlay). Top: all 150 public questions (DocDB's 3 health-blocked filings counted as misses). Bottom: 113-question multi-arm slice.}
+\caption{FinanceBench (single-filing setting, 3-pass Gemini 3.8 Flash judge, 6-entry rounding overlay). Top: all 150 public questions over 84 filings (DocDB's 3 health-refused questions counted as misses). Bottom: 113-question six-arm slice (Vector-RAG was not run on this slice).}
 \label{tab:fb}
 \small
 \begin{tabular}{lrrrrl}
 \toprule
-Arm (Split) & Correct (+6-ov) & Strict (0-ov) & Answered & Cost/q & McNemar vs.\ DocDB \\
+Arm (Split) & Correct (+6-ov) & Strict (0-ov) & Answered & Query \$/q & McNemar vs.\ DocDB \\
 \midrule
 Classic REPL (Full 150) & \textbf{128/150 (85.3\%)} & 122/150 (81.3\%) & 150/150 & \$0.023 & 7 vs 3, $p = 0.34$ \\
 RNSR DocDB (Full 150) & 124/150 (82.7\%) & 118/150 (78.7\%) & 147/150 & \$0.091 & --- (3 health-blocked) \\
@@ -64,12 +66,12 @@ Tables~\ref{tab:cuad} and~\ref{tab:mm} compare development splits against frozen
 
 \begin{table}[t]
 \centering
-\caption{CUAD-long~\cite{hendrycks2021cuad}: Dev (80 qs, 4 contracts $\ge 200$k chars) vs.\ Cold Held-Out (100 unseen qs, 10 untouched contracts 100k--199k chars, frozen \texttt{267bdae}, matched all-Sonnet).}
+\caption{CUAD-long~\cite{hendrycks2021cuad}: Dev (80 qs, 4 contracts $\ge 200$k chars) vs.\ Cold Held-Out (100 unseen qs, 10 untouched contracts 100k--199k chars, frozen \texttt{267bdae}, matched all-Sonnet). Paired held-out slice McNemar (DocDB vs.\ Classic): extraction $+0/-8$ ($p=0.0078$), absent $+8/-1$ ($p=0.0391$).}
 \label{tab:cuad}
 \small
 \begin{tabular}{lrrrrrl}
 \toprule
-Split \& Arm & Overall & Present & Absent & Silent FPs & Cost/q & McNemar vs.\ DocDB \\
+Split \& Arm & Overall & Present & Absent & Unflagged FPs & Query \$/q & McNemar vs.\ DocDB \\
 \midrule
 Dev (80) $\cdot$ Rerank-RAG & 32/80 (40.0\%) & 15/40 & 17/40 & 23/40 & \$0.019 & $p < 0.0001$ \\
 Dev (80) $\cdot$ BM25-RAG & 33/80 (41.2\%) & 8/40 & 25/40 & 15/40 & \$0.014 & $p < 0.0001$ \\
@@ -80,19 +82,19 @@ Dev (80) $\cdot$ DocDB (Sonnet sub) & \textbf{62/80 (77.5\%)} & 33/40 & 29/40 & 
 \midrule
 Held-Out (100) $\cdot$ Vector-RAG & 64/100 (64.0\%) & 36/50 & 28/50 & 22/50 & \$0.019 & 12 vs 11, $p = 1.00$ \\
 Held-Out (100) $\cdot$ Classic (all-Sonnet) & \textbf{66/100 (66.0\%)} & \textbf{44/50} & 22/50 & 28/50 & \$0.042 & 9 vs 8, $p = 1.00$ \\
-Held-Out (100) $\cdot$ DocDB (all-Sonnet) & 65/100 (65.0\%) & 36/50 & \textbf{29/50} & \textbf{20/50} & \$0.084 & --- (-29\% FPs) \\
+Held-Out (100) $\cdot$ DocDB (all-Sonnet) & 65/100 (65.0\%) & 36/50 & \textbf{29/50} & 20/50 (21 tot.) & \$0.084 & --- \\
 \bottomrule
 \end{tabular}
 \end{table}
 
 \begin{table}[t]
 \centering
-\caption{MMLongBench-Doc~\cite{ma2024mmlongbench}: Dev (60 qs, 6 PDFs) vs.\ Cold Held-Out (60 unseen qs, 12 untouched PDFs, frozen \texttt{267bdae}, matched all-Sonnet). 15 questions per class.}
+\caption{MMLongBench-Doc~\cite{ma2024mmlongbench}: Dev (60 qs, 6 PDFs) vs.\ Cold Held-Out (60 unseen qs, 12 untouched PDFs, frozen \texttt{267bdae}, matched all-Sonnet). 15 questions per class. Held-out visual slice McNemar: $+8/-0$ ($p = 0.0078$).}
 \label{tab:mm}
 \small
 \begin{tabular}{lrrrrrrl}
 \toprule
-Split \& Arm & Overall & Text & Table & Unans. & Visual & Cost/q & McNemar vs.\ DocDB \\
+Split \& Arm & Overall & Text & Table & Unans. & Visual & Query \$/q & McNemar vs.\ DocDB \\
 \midrule
 Dev (60) $\cdot$ Raw PDFs & 25/60 (41.7\%) & 7 & 6 & 12 & 0 & \$0.021 & 19 vs 3, $p = 0.0009$ \\
 Dev (60) $\cdot$ Vector-RAG & 25/60 (41.7\%) & 7 & 7 & 9 & 2 & \$0.010 & 17 vs 1, $p = 0.0001$ \\
@@ -104,47 +106,60 @@ Dev (60) $\cdot$ DocDB v4 (2-stage) & \textbf{41/60 (68.3\%)} & 14 & 9 & 12 & 6 
 Dev (60) $\cdot$ DocDB v5 (\texttt{search\_pages}) & 40/60 (66.7\%) & 14 & 8 & 12 & 6 & \$0.077 & 345$\to$196 VLM calls \\
 Dev (60) $\cdot$ DocDB v6 (fig.\ reject) & 38/60 (63.3\%) & 12 & 8 & 13 & 5 & \$0.100 & Negative ablation \\
 \midrule
-Held-Out (60) $\cdot$ Classic (all-Sonnet) & 41/60 (68.3\%) & \textbf{14} & 10 & \textbf{11} & 6 & \$0.027 & 11 vs 3, $p = 0.057$ \\
-Held-Out (60) $\cdot$ DocDB (all-Sonnet) & \textbf{49/60 (81.7\%)} & 13 & \textbf{12} & 10 & \textbf{14} & \$0.080 & --- (93.3\% visual) \\
+Held-Out (60) $\cdot$ Classic (all-Sonnet) & 41/60 (68.3\%) & \textbf{14} & 10 & \textbf{11} & 6 & \$0.027 & 11 vs 3, $p = 0.0574$ \\
+Held-Out (60) $\cdot$ DocDB (all-Sonnet) & \textbf{49/60 (81.7\%)} & 13 & \textbf{12} & 10 & \textbf{14} & \$0.080 & --- (visual $p=0.0078$) \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-Two clear lessons emerge from cold held-out testing:
+Two disciplined takeaways follow:
 \begin{itemize}[leftmargin=1.4em]
-  \item \textbf{Multimodal vision generalizes cleanly:} On 12 unseen PDFs, DocDB beat Classic by +13.3 points (81.7\% vs.\ 68.3\%, $p = 0.057$) and solved 14/15 visual questions against Classic's 6/15.
-  \item \textbf{Legal falsification is a precision--recall trade-off:} Dev CUAD-long's +15 pt overall lead partly reflected tuning on those four contracts. Out-of-sample, absent-clause false alarms still fell by 29\% (28$\to$20/50), but stricter falsification reduced extraction recall (44$\to$36/50), yielding an overall tie (65\% vs.\ 66\%).
+  \item \textbf{Multimodal PDFs show a strong directional visual signal, with modest overall sample power:} On 12 unseen PDFs, DocDB reached 49/60 (81.7\%) vs.\ Classic's 41/60 (68.3\%, $p = 0.0574$, above significance), driven by visual items (14/15 vs.\ 6/15, $+8/-0$, $p = 0.0078$). Held-out Classic (68.3\%) equaled Dev DocDB (68.3\%), indicating the 12 held-out PDFs were easier overall than the 6 dev PDFs.
+  \item \textbf{CUAD held-out shows an operating-point shift confounded with contract length:} Overall accuracy tied across Vector-RAG (64\%), DocDB (65\%), and Classic (66\%, $p = 1.00$). Relative to Classic, DocDB gained on absent clauses ($+8/-1$, $p = 0.0391$) and lost the same eight questions on extraction ($+0/-8$, $p = 0.0078$). Because held-out contracts are shorter (100k--199k vs.\ $\ge 200$k chars), dev overfitting cannot be separated from Vector-RAG and Classic coping better with shorter contracts.
 \end{itemize}
 
-\subsection{Calibrated Selective Answering}
-Hand-coded trust tiers (\texttt{high}/\texttt{medium}/\texttt{low}) failed to separate misses reliably and inverted on CUAD-long (AUROC 0.337 dev, 0.353 held-out) because confident false positives arrive with verbatim quotes. Following~\cite{joren2025sufficient}, we trained an L2-regularized logistic head over 12 mechanical/review features plus a \$0.0008/query 1-shot Sufficient-Context autorater. Under strict dev$\to$held-out transfer (Table~\ref{tab:sel}), AUROC jumped to \textbf{0.780} on held-out CUAD (cutting AURC from 0.415 to 0.213; 86.0\% accuracy at 50\% coverage) and \textbf{0.705} on held-out MMLongBench-Doc (AURC 0.219$\to$0.084; 90.0\% accuracy at 50\% coverage).
+\subsection{Selective Answering: Ranking vs.\ Calibration and Component Ablations}
+Hand-coded trust tiers (\texttt{high}/\texttt{medium}/\texttt{low}) inverted on CUAD-long (AUROC 0.337 dev, 0.353 held-out; 18 of DocDB's 21 absent-clause misses were stamped \texttt{high}). We froze \texttt{rnsr/harness/selective.py} and the Sufficient-Context~\cite{joren2025sufficient} autorater prompt in commit \texttt{267bdae} (14:08; import fix \texttt{0839017} at 14:14) \emph{prior} to running CUAD Held-Out (14:28) and MMLongBench Held-Out (14:47).
+
+Table~\ref{tab:sel} reports full component ablations, 5,000-resample bootstrap 95\% CIs, Brier scores, and 5-bin ECE$_5$. Two results stand out: (1) on every split, the 12 deterministic verification features \emph{alone} (zero extra LLM calls) beat the 1-shot LLM autorater \emph{alone} (0.757 vs.\ 0.674 on CUAD; 0.712 vs.\ 0.636 on MMLongBench; 0.608 vs.\ 0.574 on FinanceBench); and (2) while ranking transfers cleanly on CUAD and MMLongBench (AUROC 0.780 and 0.705; FinanceBench OOF 0.622, CI crossing 0.50), raw probabilities lose calibration under cross-split base-rate shift (MMLongBench Brier 0.178 vs.\ 0.150 base rate, ECE$_5 = 0.128$; autorater alone ECE$_5 = 0.194$--$0.224$). The head should therefore be deployed as a selective-answering \emph{ranker} with domain-calibrated thresholds.
 
 \begin{table}[t]
 \centering
-\caption{Calibrated selective answering vs.\ legacy hand-coded trust tiers. Held-out rows use strict zero-leakage dev$\to$held-out transfer.}
+\caption{Selective-answering ablations, 5,000-resample bootstrap 95\% CIs, and probability calibration (Brier vs.\ constant base rate; 5-bin ECE$_5$). Held-out rows use frozen-code dev$\to$held-out transfer ($\text{L2}=2.0$); FinanceBench uses 5-fold OOF.}
 \label{tab:sel}
-\small
+\scriptsize
 \begin{tabular}{lrrrrr}
 \toprule
-Benchmark \& Protocol & Base & Legacy AUROC/AURC & Calibrated AUROC/AURC & Acc@70\% & Acc@50\% \\
+Split \& Method & AUROC [95\% CI] & AURC & Acc@70\% [CI] & Acc@50\% [CI] & Brier (base) / ECE$_5$ \\
 \midrule
-\textbf{CUAD Held-Out (100)} $\cdot$ dev$\to$held-out & 65.0\% & 0.353 / 0.415 & \textbf{0.780 / 0.213} & \textbf{78.6\%} & \textbf{86.0\%} \\
-\textbf{MMLong Held-Out (60)} $\cdot$ dev$\to$held-out & 81.7\% & 0.472 / 0.219 & \textbf{0.705 / 0.084} & \textbf{85.7\%} & \textbf{90.0\%} \\
-CUAD Dev (80) $\cdot$ autorater / OOF & 77.5\% & 0.337 / 0.329 & 0.676 / 0.125 & 82.1\% & 87.5\% \\
-MMLong Dev (60) $\cdot$ autorater & 68.3\% & 0.544 / 0.267 & 0.751 / 0.145 & 73.8\% & 83.3\% \\
-FinanceBench (113) $\cdot$ 5-fold OOF & 82.3\% & 0.552 / 0.159 & 0.622 / 0.143 & 83.5\% & 87.5\% \\
+CUAD Held-Out ($n=100$, 65.0\%) $\cdot$ Legacy & 0.353 [0.260, 0.449] & 0.415 & 57.1 [45.7, 68.6] & 56.0 [42.0, 70.0] & --- \\
+\quad 12 mech.\ features only (transfer) & 0.757 [0.649, 0.857] & 0.224 & 78.6 [65.7, 87.1] & 86.0 [74.0, 94.0] & 0.214 (0.227) / 0.133 \\
+\quad 1-shot autorater only & 0.674 [0.561, 0.783] & 0.238 & 75.7 [64.3, 84.3] & 72.0 [60.0, 84.0] & 0.236 (0.227) / 0.216 \\
+\quad \textbf{Combined (dev$\to$held-out)} & \textbf{0.780 [0.678, 0.878]} & \textbf{0.213} & 78.6 [67.1, 87.1] & \textbf{86.0 [76.0, 94.0]} & \textbf{0.193} (0.227) / 0.116 \\
+\midrule
+MMLong Held-Out ($n=60$, 81.7\%) $\cdot$ Legacy & 0.472 [0.295, 0.652] & 0.219 & 78.6 [69.0, 92.9] & 76.7 [66.7, 93.3] & --- \\
+\quad 12 mech.\ features only (transfer) & \textbf{0.712 [0.564, 0.846]} & \textbf{0.084} & \textbf{90.5} [76.2, 97.6] & 90.0 [76.7, 100] & 0.172 (0.150) / 0.134 \\
+\quad 1-shot autorater only & 0.636 [0.462, 0.803] & 0.117 & 85.7 [73.8, 95.2] & 83.3 [73.3, 96.7] & 0.232 (0.150) / 0.224 \\
+\quad \textbf{Combined (dev$\to$held-out)} & 0.705 [0.563, 0.833] & \textbf{0.084} & 85.7 [73.8, 95.2] & \textbf{90.0 [80.0, 100]} & 0.178 (0.150) / 0.128 \\
+\midrule
+FinanceBench ($n=113$, 82.3\%) $\cdot$ Legacy & 0.552 [0.430, 0.672] & 0.159 & 82.3 [74.7, 91.1] & 85.7 [75.0, 92.9] & --- \\
+\quad 12 mech.\ features only (OOF) & 0.608 [0.467, 0.741] & 0.132 & 83.5 [74.7, 91.1] & 85.7 [76.8, 96.4] & 0.153 (0.146) / 0.106 \\
+\quad 1-shot autorater only & 0.574 [0.465, 0.685] & \textbf{0.129} & 81.0 [73.4, 89.9] & 85.7 [78.6, 96.4] & 0.216 (0.146) / 0.194 \\
+\quad \textbf{Combined (5-fold OOF)} & 0.622 [0.480, 0.756] & 0.143 & 83.5 [75.9, 92.4] & 87.5 [76.8, 96.4] & 0.150 (0.146) / 0.063 \\
 \bottomrule
 \end{tabular}
 \end{table}
 
 \subsection{Negative Ablations and Measurement Defects}
-In our v6 ablation, adding a hard claim-review rule rejecting text-only answers on pages containing Docling \texttt{figures} triggered 48 vision calls on a single item, degrading MMLongBench-Doc Dev from 41/60 (\$4.22) to 38/60 (\$5.99); dialing back the hard rejection while keeping \texttt{view\_region} and \texttt{compare\_pages} restored efficiency. Across the year, measurement defects moved published numbers more than architecture changes: a 400-token judge budget truncated ~20\% of October reasoning outputs; 10 extensionless SEC UUID PDFs silently dropped 16 FinanceBench questions; and omitting offending token names from template validation errors doubled retry churn (103$\to$50 rejections).
+In our v6 ablation, adding a hard claim-review rule rejecting text-only answers on pages containing Docling \texttt{figures} triggered 48 vision calls on one item, dropping MMLongBench-Doc Dev from 41/60 (\$4.22) to 38/60 (\$5.99); dialing back the hard rejection restored efficiency. Across the year, measurement defects moved headline numbers more than architecture swaps: a 400-token judge budget truncated ~20\% of October reasoning outputs; 10 extensionless SEC UUID PDFs silently excluded 16 FinanceBench questions; and omitting offending token names from template errors doubled retry churn (103$\to$50 rejections).
 
-\section{Related Work and Threats to Validity}
-Late-2026 systems have converged on the same parse + agent + vision stack: PageIndex (Nov 2026) now supports multi-document collections, MCP, multimodal page viewing, and zoom (without SQL or replayable calculation certificates); DocLens~\cite{zhu2026doclens} reaches 67.6\% on full MMLongBench-Doc; and Databricks OfficeQA Pro~\cite{databricks2026officeqa} confirms that pre-parsing into structure yields +24 points over raw coding agents. Threats to validity include 60-question MMLongBench-Doc resamples rather than the full 1,062-question set under official V1/V2 scripts, single-filing FinanceBench scoping (versus 368-filing library retrieval), a single judge model without human-agreement kappa, and unpaired external systems (PageIndex Agent API and gated OfficeQA Pro).
+\section{Related Work and Open Work}
+Late-2026 systems have converged on parse + agent + vision stacks: PageIndex (Nov 2026) supports multi-document collections, MCP, multimodal page viewing, and zoom (without SQL or replayable calculation certificates); DocLens~\cite{zhu2026doclens} reports 67.6 LLM-as-Judge (\texttt{LasJ}) on full MMLongBench-Doc (distinct from the 65.8\% rule-based Human Baseline and ColPali's 32.2\% rule-based accuracy~\cite{docdancer2026}); and Databricks OfficeQA Pro V2~\cite{databricks2026officeqa} reports that across four matched frontier models, Databricks Genie averaged 52.8\% vs.\ 37.5\% for default provider harnesses (+15.3 pp, best 60\%; +24.0 pp over a 26.0\% five-model baseline). On FinanceBench, Jivraj-18 regraded Mafin 2.5 at 90.7\% strict, Santana~\cite{santana2026} measured 87.0\% for PageIndex vs.\ 80.4\% for dense vector RAG on 46 questions, and VectoGrid self-reports 91\% with retrieval.
+
+Four open items remain: (1) full 1,062--1,091 question MMLongBench-Doc under the official evaluator; (2) a paired PageIndex Agent API evaluation on the identical model; (3) judge--human agreement kappa on an adjudicated sample; and (4) multi-seed DocDB runs to measure variance.
 
 \section{Conclusion}
-Precomputed section trees did not improve accuracy over a plain Python REPL reading clean text. What improved real-world performance was layout-aware ingestion, on-demand multimodal vision (+13.3 pts held-out, 14/15 visual), replayable arithmetic proofs, and calibrated selective answering (0.71--0.78 AUROC out-of-sample). RNSR is not cost-effective for cheap FAQ search over clean text; its place is regulated, visual, and multi-document work where single-shot RAG fails by 20--40 points and shippable answers require verifiable receipts and a calibrated confidence signal.
+Precomputed section trees did not improve accuracy over a plain Python REPL reading clean text, and on shorter unseen legal contracts DocDB tied both Classic and Vector-RAG overall while shifting the precision--recall operating point. What held up was layout-aware ingestion for legibility, on-demand page vision (a strong directional win of 14/15 vs.\ 6/15 on unseen visual items, awaiting full-benchmark confirmation), parent-replayed arithmetic receipts, and replacing inverted hand-coded trust tiers with a selective-answering ranker driven primarily by deterministic verification features (0.62--0.78 AUROC, requiring domain-specific threshold calibration for raw probabilities). A plain REPL over clean ingested text is the right default for clean digital documents; RNSR earns its $4\times$ query-time overhead only where visual pages, multi-document audits, verifiable receipts, or selective human routing are required.
 
 \begin{thebibliography}{10}
 \bibitem{zhang2025rlm} A.~L.~Zhang, T.~Kraska, and O.~Khattab. Recursive Language Models. arXiv:2512.24601, 2025.
@@ -154,7 +169,9 @@ Precomputed section trees did not improve accuracy over a plain Python REPL read
 \bibitem{joren2025sufficient} H.~Joren et al. Sufficient Context: A New Lens on Retrieval Augmented Generation Systems. ICLR 2025. arXiv:2411.06037.
 \bibitem{li2025docdb} Z.~Li, Y.~Zhong, C.~Chai et al. DocDB: A Database for Unstructured Document Analysis. \emph{PVLDB}, 18(12):5387--5390, 2025.
 \bibitem{zhu2026doclens} D.~Zhu et al. DocLens: A Tool-Augmented Multi-Agent Framework for Long Visual Document Understanding. ACL 2026. arXiv:2511.11552.
-\bibitem{databricks2026officeqa} Databricks. OfficeQA Pro \& Pro V2: Enterprise Grounded Reasoning Benchmarks. \url{https://github.com/databricks/officeqa}, 2026.
+\bibitem{docdancer2026} DocDancer: Towards Agentic Document-Grounded Information Seeking. EMNLP 2026, pp.\ 21988--22013. arXiv:2601.05163.
+\bibitem{databricks2026officeqa} Databricks AI Research. Introducing OfficeQA Pro V2: A New Benchmark for Enterprise Grounded-Reasoning. Databricks Blog, Aug 6, 2026.
+\bibitem{santana2026} G.~Santana. Vectorless RAG, Measured: PageIndex vs.\ Vector RAG on FinanceBench. \url{https://gsantana.dev}, Sept 30, 2026.
 \bibitem{yao2023tot} S.~Yao et al. Tree of Thoughts: Deliberate Problem Solving with Large Language Models. NeurIPS 2023. arXiv:2305.10601.
 \end{thebibliography}
 

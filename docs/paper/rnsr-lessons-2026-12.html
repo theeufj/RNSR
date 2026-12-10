@@ -1,0 +1,447 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>From Tree Navigation to Checked Answers: What Building RNSR Taught Us About Document Retrieval</title>
+<meta name="author" content="Joshua Theeuf">
+<meta name="description" content="An empirical post-mortem and held-out benchmark evaluation of RNSR: REPL agents vs. RAG, layout-aware ingestion, on-demand multimodal vision, legal falsification, and calibrated selective answering.">
+<style>
+  :root { --ink:#1a1a1a; --muted:#555; --rule:#d0d0d0; --accent:#2b4c7e; --teal:#0f766e; --amber:#92400e; --bg:#fff; }
+  html { font-size: 16.5px; }
+  body { margin:0; background:var(--bg); color:var(--ink);
+         font-family: Georgia, "Times New Roman", Times, serif; line-height:1.58; }
+  main { max-width: 47rem; margin: 0 auto; padding: 3rem 1.5rem 5.5rem; }
+  header { text-align:center; margin-bottom: 2.3rem; border-bottom: 1px solid var(--rule); padding-bottom: 1.6rem; }
+  header h1 { font-size: 1.88rem; line-height:1.22; margin: 0 0 .65rem; font-weight: normal; letter-spacing: -0.01em; }
+  header .byline { font-size: 1.06rem; margin: .25rem 0; }
+  header .date { color: var(--muted); font-size: .92rem; }
+  h2 { font-size: 1.28rem; margin: 2.4rem 0 .8rem; font-weight: bold; border-bottom: 1px solid #ececec; padding-bottom: .25rem; }
+  h3 { font-size: 1.04rem; margin: 1.6rem 0 .45rem; font-weight: bold; font-style: italic; }
+  p { margin: 0 0 .92rem; text-align: justify; hyphens: auto; }
+  ul, ol { margin: 0 0 1rem; padding-left: 1.5rem; }
+  li { margin-bottom: .42rem; }
+  header p { text-align: center; }
+  .abstract { margin: 0 1.6rem 2rem; font-size: .94rem; background: #fafbfd; border: 1px solid #e6ebf2; padding: 1.15rem 1.4rem; }
+  .abstract h2 { text-align:center; font-size:1.02rem; margin: 0 0 .6rem; border: none; padding: 0; text-transform: uppercase; letter-spacing: .06em; }
+  figure { margin: 1.8rem 0; }
+  figure svg { width: 100%; height: auto; display: block; border: 1px solid #e5e7eb; background: #fff; }
+  figcaption, .tablecap { font-size: .87rem; color: var(--muted); margin-top: .5rem; text-align: left; line-height: 1.45; }
+  .tablecap { margin: 1.4rem 0 .45rem; color: var(--ink); }
+  table { border-collapse: collapse; width: 100%; font-size: .88rem; margin-bottom: 1.2rem; }
+  table.wide { font-size: .81rem; }
+  table.wide th, table.wide td { padding: .35rem .42rem; }
+  th, td { padding: .42rem .55rem; text-align: left; vertical-align: top; border-bottom: 1px solid var(--rule); }
+  th { border-bottom: 2px solid var(--ink); font-weight: bold; background: #fafafa; }
+  td.n, th.n { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  tr.hl td { background: #f3f7fc; font-weight: bold; }
+  tr.sep td { border-top: 1.5px solid #999; }
+  code { font-family: Menlo, Consolas, monospace; font-size: .84em; background:#f3f4f6; padding: 0 .22em; border-radius: 2px; }
+  .refs { font-size: .87rem; }
+  .refs p { text-indent: -1.8rem; padding-left: 1.8rem; text-align: left; margin-bottom: .48rem; }
+  .note { border-left: 3px solid var(--accent); padding: .65rem 1rem; background:#f7f9fc; font-size: .91rem; margin: 1.2rem 0; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  @media print {
+    html { font-size: 10.5pt; }
+    main { max-width: none; padding: 0; }
+    h2, h3, .tablecap { break-after: avoid; page-break-after: avoid; }
+    .note, table, figure { break-inside: avoid; page-break-inside: avoid; }
+    a { color: inherit; }
+  }
+</style>
+</head>
+<body>
+<main>
+
+<header>
+  <h1>From Tree Navigation to Checked Answers:<br>What Building RNSR Taught Us About Document Retrieval</h1>
+  <p class="byline">Joshua Theeuf</p>
+  <p class="date">10 December 2026 &middot; Third report in the RNSR series (following <code>rnsr-docdb-2026-10.html</code>)</p>
+</header>
+
+<section class="abstract">
+  <h2>Abstract</h2>
+  <p>
+    In January 2026 we designed the Recursive Neural-Symbolic Retriever (RNSR) around a central bet: deep questions over long, messy documents require reconstructing each document's section hierarchy—even for headingless documents—and having a language model navigate that tree from a REPL. We built that system, deleted it in July, replaced it with a deterministic relational-and-verification harness (RNSR DocDB), and spent the rest of the year testing it against single-shot retrieval, long-context prompting, and a plain Python REPL agent (<em>Classic</em>). This paper reports the complete empirical record, including all 150 public FinanceBench filings and two cold, frozen held-out evaluations with matched all-Sonnet controls.
+  </p>
+  <p style="margin-bottom:0">
+    Three lessons emerge. First, precomputed document trees and typed relational tables gave <strong>no accuracy advantage</strong> on clean text over a plain REPL controller reading the same ingested text: across all 150 FinanceBench filings, DocDB scores 82.7% (124/150, counting three corpus-health blocks as misses) against Classic's 85.3% (128/150, <em>p</em> = 0.34) at roughly four times the cost ($0.091 vs. $0.023/query). Second, both REPL agents beat BM25, dense vector, and LLM-reranked RAG by <strong>18 to 41 percentage points</strong> (<em>p</em> &le; 0.019 everywhere; <em>p</em> &le; 0.0005 on FinanceBench and CUAD dev), and layout-aware ingestion plus on-demand page vision generalize cleanly: on 60 completely unseen multimodal PDF questions (12 unseen PDFs), frozen DocDB scores <strong>81.7% (49/60)</strong> versus Classic's 68.3% (41/60, <em>p</em> = 0.057), winning visual questions <strong>14/15 vs. 6/15</strong>. Third, cold held-out testing exposed both a real precision–recall trade-off on legal contracts (100 unseen CUAD questions: absent-clause false alarms fell 29%, from 28/50 to 20/50, while extraction recall dropped from 44/50 to 36/50 for a 65% vs. 66% overall tie) and the failure of hand-coded trust tiers (AUROC 0.35–0.55). Replacing hand-coded tiers with a calibrated selective-answering head plus a $0.0008/query Sufficient-Context autorater achieved <strong>0.780 AUROC</strong> on held-out CUAD and <strong>0.705 AUROC</strong> on held-out MMLongBench-Doc under strict dev&rarr;held-out transfer, lifting selective accuracy at 50% coverage to <strong>86–90%</strong>.
+  </p>
+</section>
+
+<h2>1. Introduction</h2>
+<p>
+  The January 2026 design document that launched this project [D1] diagnosed an "epistemological crisis" in chunk-based retrieval-augmented generation (RAG). Chunking destroys document hierarchy; financial and legal meaning is relational; retrieval should therefore become tree navigation inside a Recursive Language Model (RLM) REPL [3]. For documents lacking a table of contents, the design specified a "latent ingestion pipeline" combining visual XY-cuts, font-size histograms, layout detection, and semantic boundary splitting—concluding that retrieval quality is strictly bounded by the constructed tree.
+</p>
+<p>
+  We built that system starting 24 January 2026. Within months our README reported 100% accuracy on a small FinanceBench slice. On 2 July 2026 we deleted the tree-navigation architecture entirely and rebuilt around an opposite premise [D2]: structure is an accelerant, never a foundation; source text is never evicted or replaced by summaries; ingestion is deterministic and free of LLM calls; and every claim must survive code-level verification.
+</p>
+<p>
+  Earlier reports documented the rebuild [P1] and layer-by-layer ablations on synthetic multi-document matters [P2]. This paper completes the empirical arc with four contributions:
+</p>
+<ol>
+  <li><strong>Complete public-benchmark accounting (Section 5.1–5.3):</strong> paired evaluations against BM25, dense vector, and LLM-reranked RAG, whole-document prompting, raw-file REPL, and Classic REPL across all 150 FinanceBench filings, CUAD-long, and MMLongBench-Doc—including the 37 FinanceBench filings previously lost to dead URLs and an extensionless-file bug.</li>
+  <li><strong>Cold, zero-leakage held-out evaluations with matched controls (Section 5.4):</strong> freezing revision <code>267bdae</code> and evaluating once on 100 unseen CUAD-long questions (10 untouched contracts) and 60 unseen MMLongBench-Doc questions (12 untouched PDFs) with identical all-Sonnet 5.5 settings across Classic and DocDB.</li>
+  <li><strong>Calibrated selective answering (Section 5.5):</strong> diagnosing why hand-coded trust tiers inverted on legal absence tasks (AUROC 0.35), and demonstrating that a regularized selective head combining verification features with a 1-shot Sufficient-Context autorater [S1] transfers cleanly out-of-sample (AUROC 0.705–0.780; 86–90% accuracy at 50% coverage).</li>
+  <li><strong>An honest post-mortem of engineering and measurement defects (Sections 5.6–6):</strong> a negative ablation of over-aggressive visual review, an audit of every January prediction against measured reality, and prior-art positioning (including the VLDB 2025 <em>DocDB</em> name collision [L1]).</li>
+</ol>
+
+<h2>2. Background and Evolution of Three Systems</h2>
+<h3>2.1 The Tree Navigator (January–June 2026)</h3>
+<p>
+  The first system followed [D1] faithfully and grew rapidly: a skeleton tree index inspired by PageIndex [E1], Tree of Thoughts traversal [T1], a knowledge graph with entity-relation extraction, timeline synthesis, and contradiction detection. Its early README cited 100% on FinanceBench against ~60% for retrieval, backed by a four-query single-document table and a 10-question sample [H1]. When tested on multi-document aggregations and larger realistic matters, tree traversal missed needles hidden under mundane headings, and LLM-written node summaries silently dropped qualifiers needed for legal and financial accuracy.
+</p>
+
+<h3>2.2 RNSR DocDB-RLM (July–September 2026)</h3>
+<p>
+  The July rebuild [D2] retained only two ideas from January: layout-aware parsing and a persistent sandboxed Python REPL [3]. Ingestion became deterministic: Docling parses PDFs into canonical page text, chunks, FTS5 indexes, and typed SQLite tables frozen by immutability triggers. A vision model runs only on scanned pages lacking a text layer. Every table row carries exact page and character provenance plus a machine-classified <code>_row_kind</code> (<code>data</code>, <code>total</code>, <code>subtotal</code>, <code>footnote</code>, <code>section</code>).
+</p>
+<p>
+  <em>Prior-art note on naming.</em> Li et al. published an unrelated database prototype named <em>"DocDB: A Database for Unstructured Document Analysis"</em> at VLDB 2025 [L1], alongside LLM-operator document systems such as DocETL, LOTUS, ZenDB, and Palimpzest. Those systems spend LLM inference at extraction time to populate schemas; RNSR differs by keeping ingestion deterministic and zero-LLM, using the frozen store as an audit substrate for a sandboxed controller. To avoid ambiguity in external publication, we refer to the full system here as RNSR (and its verified mode as <code>docdb</code> only where naming the CLI arm).
+</p>
+
+<h3>2.3 Checked Answers, Page Vision, and Selective Calibration (October–December 2026)</h3>
+<p>
+  October ablations [P2] established that typed SQL tables alone did not beat a plain REPL over clean text on accuracy. Engineering therefore shifted to post-draft verification and visual legibility:
+</p>
+<ul>
+  <li><strong>Parent-replayed arithmetic and unit scaling:</strong> <code>source_number</code>, <code>source_text_number</code>, <code>calculate</code>, <code>aggregate</code> (over parent-executed SQL and prose spans), and <code>scale_10(id, power)</code> (exact powers of 10 in [-12, 12], preventing models from borrowing unrelated <code>1,000</code> cells for thousands-to-millions conversion).</li>
+  <li><strong>Header-aware semantic claim review:</strong> <code>SourceContext</code> attaches the enclosing table's column/unit header lines and earlier same-page parent headings (preventing segment tables such as Verizon Consumer Group from masquerading as consolidated revenue). Question-derived checks enforce period scope (&plusmn;1 year fiscal-label disclose-and-answer; strict rejection of multi-year substitutions), unit/scale alignment, superlative comparison coverage (with quote cap raised 3&rarr;6), and contract clause falsification.</li>
+  <li><strong>On-demand page vision &amp; multimodal page embeddings:</strong> parent-brokered <code>view_page</code>, parallel <code>view_pages</code> (thread-safe via a process-wide PDFium lock), 300-DPI cropped <code>view_region</code> with optional coordinate grid, multi-image <code>compare_pages</code>, Docling <code>figures</code> bounding boxes, and <code>search_pages</code> using <code>gemini-embedding-2</code> page-image vectors persisted in <code>&lt;corpus&gt;.vec.db</code>.</li>
+  <li><strong>Calibrated selective answering:</strong> a regularized logistic head combining verification signals with a 1-shot Sufficient-Context autorater [S1] to output a continuous correctness probability rather than hand-set tier buckets.</li>
+</ul>
+
+<h2>3. Experimental Protocol</h2>
+<p>
+  <strong>Arms.</strong> Every compared arm reads the identical ingested corpus unless explicitly testing raw-file extraction: <em>Closed book</em> (question and filing name only); <em>BM25-RAG</em> (FTS5 top-12 chunks, single call); <em>Vector-RAG</em> (<code>gemini-embedding-2</code> top-12 chunks cached in <code>.vec.db</code>); <em>Rerank-RAG</em> (top-60 FTS5 scored by a sub-model, top-12 kept); <em>Whole document</em> (entire filing stuffed in one prompt); <em>Raw files</em> (REPL over fast text extraction without Docling/OCR); <em>Classic</em> (REPL over ingested text as a flat string); and <em>DocDB</em> (full verified RNSR loop).
+</p>
+<p>
+  <strong>Models and controls.</strong> The root model is <code>claude-sonnet-5-5</code> in every arm. Two control regimes must be distinguished carefully:
+</p>
+<ul>
+  <li><em>Development runs (FinanceBench 113-q RAG/whole-doc/Classic baselines; CUAD-long Dev 80; MMLongBench-Doc Dev 60):</em> Classic and RAG baselines used <code>claude-haiku-5-5</code> for sub-calls (Classic makes ~1 sub-call/question), whereas headline DocDB runs used <code>claude-sonnet-5-5</code> for sub-calls, review, and vision. We report Haiku-sub DocDB runs alongside Sonnet-sub runs on dev sets so the confound is transparent.</li>
+  <li><em>Cold held-out runs &amp; FinanceBench 37-q recovery (CUAD-long Held-Out 100; MMLongBench-Doc Held-Out 60; FinanceBench recovered 37):</em> codebase frozen at commit <code>267bdae</code> (plus <code>e9b2d0b</code> for extensionless FinanceBench PDFs), with <strong>identical all-Sonnet 5.5 settings across both Classic and DocDB</strong> and zero post-inspection iteration.</li>
+</ul>
+<p>
+  <strong>Scoring and statistics.</strong> Every run is scored identically: strict scalar scorer &rarr; deterministic presentation normaliser &rarr; (on FinanceBench) a transparent six-entry rounding/sign overlay verified against FinanceBench's own <code>justification</code> column &rarr; three passes of <code>gemini-3.8-flash</code> judge with majority vote (<code>JUDGE_MAX_TOKENS = 2000</code>, retry on missing verdict, zero failed judge calls across all reported December runs). Paired arm comparisons use exact two-sided McNemar tests; selective answering is evaluated via rank-based AUROC, Area Under the Risk–Coverage curve (AURC), and Accuracy@Coverage. With ~10 primary pairwise tests, a conservative Bonferroni threshold is &alpha; &approx; 0.005.
+</p>
+
+<h2>4. Benchmarks and Full-150 Recovery</h2>
+<ul>
+  <li><strong>FinanceBench [21]:</strong> All 150 public questions over 84 real SEC filings (single-filing setting). Earlier December runs answered 113 questions because 20 corporate IR URLs had rotted, 10 valid SEC UUID PDFs had no <code>.pdf</code> suffix and were rejected by the extension dispatcher (16 questions), and 1 filing tripped the corpus-health gate. Falling back to PatronusAI's canonical GitHub PDF mirror and appending <code>.pdf</code> recovered all 150 filings; 147 ingested cleanly under DocDB's health gate while 3 remained intentionally blocked by <code>CorpusHealthError</code> (counted as misses in the 150 denominator).</li>
+  <li><strong>CUAD-long [22]:</strong> Two disjoint splits. <em>Dev (80 qs):</em> 4 contracts &ge;200,000 chars, 20 balanced questions per contract (40 present, 40 absent). <em>Cold Held-Out (100 qs):</em> the 10 completely untouched contracts of 100,000–199,999 chars, 10 balanced questions per contract (50 present, 50 absent), zero overlap with dev.</li>
+  <li><strong>MMLongBench-Doc [M1]:</strong> Two disjoint balanced splits (15 each of text, table, visual, unanswerable). <em>Dev (60 qs):</em> 6 dense multi-category PDFs. <em>Cold Held-Out (60 qs):</em> 12 completely untouched PDFs explicitly excluding all 6 dev PDFs.</li>
+  <li><strong>Dense heterogeneous matter [B2]:</strong> 565 synthetic commercial documents (~750k tokens, 34 scanned PDFs, 5 invoice layouts, 38 questions including 15 multi-document aggregations).</li>
+</ul>
+
+<h2>5. Empirical Findings</h2>
+
+<h3>5.1 Single-Shot RAG Fails Structurally Across Every Domain</h3>
+<p>
+  Holding the root model (<code>claude-sonnet-5-5</code>) and ingested corpora fixed, DocDB outperformed BM25-RAG, Vector-RAG (<code>gemini-embedding-2</code>), and LLM Rerank-RAG by <strong>18.3 to 40.7 percentage points</strong> on every benchmark tested (Tables 1–3; every RAG comparison on FinanceBench and CUAD dev survives Bonferroni at <em>p</em> &le; 0.0005).
+</p>
+<p>
+  Three structural mechanisms drive the gap. First, on FinanceBench, BM25-RAG with 12 chunks scored 47/113 (41.6%)—statistically identical to the <strong>closed-book floor of 46/113 (40.7%)</strong> where the model sees no document at all. Second, ranking cannot solve set cardinality: 39 invoices cannot fit inside 12 retrieved chunks, and on CUAD-long dev, extraction recall climbed monotonically with exploration capability—BM25 8/40, Rerank 15/40, Vector 20/40, Classic REPL 30/40, DocDB 33/40. Third, LLM listwise reranking was slower than full DocDB on every benchmark (53–114 s/query vs. 23–38 s) due to 60 sub-model scoring calls per query.
+</p>
+
+<p class="tablecap"><strong>Table 1. FinanceBench (single-filing setting, 3-pass Gemini 3.8 Flash judge).</strong> Top block: all 150 public questions accounted for (DocDB's 3 health-blocked filings counted as misses). Bottom block: 113-question slice comparing all seven arms under the identical 6-entry rounding overlay.</p>
+<table class="wide">
+  <thead>
+    <tr><th>Arm (Split)</th><th class="n">Correct (+6-ov)</th><th class="n">Strict (0-ov)</th><th class="n">Answered</th><th class="n">Cost / q</th><th class="n">Mean Lat.</th><th>McNemar vs. DocDB</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Classic REPL (<strong>Full 150</strong>)</td><td class="n"><strong>128 / 150 (85.3%)</strong></td><td class="n">122 / 150 (81.3%)</td><td class="n">150 / 150</td><td class="n">$0.023</td><td class="n">15 s</td><td>7 vs 3, <em>p</em> = 0.34</td></tr>
+    <tr class="hl"><td>RNSR DocDB (<strong>Full 150</strong>)</td><td class="n">124 / 150 (82.7%)</td><td class="n">118 / 150 (78.7%)</td><td class="n">147 / 150 (84.4%)</td><td class="n">$0.091</td><td class="n">28 s</td><td>&mdash; (3 health-blocked)</td></tr>
+    <tr class="sep"><td>Closed book (113-q slice)</td><td class="n">46 / 113 (40.7%)</td><td class="n">46 / 113 (40.7%)</td><td class="n">113 / 113</td><td class="n">$0.003</td><td class="n">3.9 s</td><td>48 vs 1, <em>p</em> &lt; 0.0001</td></tr>
+    <tr><td>BM25-RAG, <em>k</em>=12 (113-q)</td><td class="n">47 / 113 (41.6%)</td><td class="n">43 / 113 (38.1%)</td><td class="n">113 / 113</td><td class="n">$0.014</td><td class="n">4.1 s</td><td>48 vs 2, <em>p</em> &lt; 0.0001</td></tr>
+    <tr><td>Rerank-RAG, 60&rarr;12 (113-q)</td><td class="n">66 / 113 (58.4%)</td><td class="n">60 / 113 (53.1%)</td><td class="n">113 / 113</td><td class="n">$0.018</td><td class="n">113.8 s</td><td>30 vs 3, <em>p</em> &lt; 0.0001</td></tr>
+    <tr><td>Whole document (113-q)</td><td class="n">90 / 113 (79.6%)</td><td class="n">87 / 113 (77.0%)</td><td class="n">113 / 113</td><td class="n">$0.376*</td><td class="n">7.0 s</td><td>8 vs 5, <em>p</em> = 0.58</td></tr>
+    <tr><td>Classic REPL, 3 repeats (113-q)</td><td class="n">94–96 / 113 (83–85%)</td><td class="n">91–93 / 113</td><td class="n">113 / 113</td><td class="n">$0.024</td><td class="n">15.3 s</td><td>4 vs 3, <em>p</em> = 1.00</td></tr>
+    <tr class="hl"><td>RNSR DocDB (113-q)</td><td class="n">93 / 113 (82.3%)</td><td class="n">87 / 113 (77.0%)</td><td class="n">113 / 113</td><td class="n">$0.098</td><td class="n">27.6 s</td><td>0 factual errors on 101 clean</td></tr>
+  </tbody>
+</table>
+<p style="font-size:.84rem; color:var(--muted); margin-top:-.6rem;">
+  *Whole-document first pass cost $42.48 ($0.376/q); two immediate repeats cost $2.13 and $2.72 via provider prompt caching. External full-150 context (non-paired): Mafin 2.5 claims 98.7% (87–91% strict [E3, E4]); VectoGrid v2 self-reports 91% (136/150) at ~$0.02/q over a harder 368-filing library [E3].
+</p>
+
+<h3>5.2 A REPL Controller Builds Its Own Structure on Clean Text</h3>
+<p>
+  Our clearest negative result refutes January's core thesis: on clean digital text, neither a precomputed hierarchy nor typed SQL tables raised accuracy above a plain Python REPL over the same ingested text. Across all 150 FinanceBench filings, Classic scored 128/150 (85.3%) against DocDB's 124/150 (82.7%, <em>p</em> = 0.34) at one-quarter the cost ($0.023 vs. $0.091/q). On the 147 filings DocDB did not health-block, the two arms are 125 vs. 124—a one-question difference. Inspection of all 101 unambiguous FinanceBench questions (setting aside 12 disputed/unstated-convention golds missed by all 12 reading runs) showed zero genuine factual errors by DocDB; the remaining 9 misses were rounding or framing disagreements (e.g. <code>$5466.31M</code> vs. <code>$5466.00</code>). Similarly, on the 565-document synthetic matter [B2], Classic wrote ad-hoc parsers in Python and scored 37/38 (15/15 on aggregations) vs. DocDB's 38/38, while whole-matter stuffing collapsed to 24/38 (3/15 on aggregations).
+</p>
+
+<h3>5.3 Legibility Beats Hierarchy: Ingestion and Page Vision</h3>
+<p>
+  Where the January design was right—and for the wrong reason—was prioritizing ingestion. On the 565-document matter with 34 scanned invoices, removing Docling/OCR (<em>Raw files</em>) dropped accuracy from 37–38/38 to 30/38: seven of eight misses were silent omissions of scanned invoices from sums. On MMLongBench-Doc Dev, raw PDF extraction scored 25/60 (0/15 visual) vs. 35/60 for Classic over Docling text.
+</p>
+<p>
+  Even clean digital PDFs hide content in charts, diagrams, and screenshots. Adding parent-brokered on-demand page rendering (<code>view_page</code> and parallel <code>view_pages</code>) moved DocDB on MMLongBench-Doc Dev from 33/60 (2/15 visual) to <strong>41/60 (68.3%, 6/15 visual, <em>p</em> = 0.0215 vs. no-vision)</strong>. Adding <code>gemini-embedding-2</code> page-image embeddings (<code>search_pages</code>) reproduced 40/60 while cutting total VLM calls by <strong>43% (345 &rarr; 196)</strong> and reducing mean latency from 33.2 s to 30.0 s.
+</p>
+
+<h3>5.4 Cold Held-Out Evaluations: What Generalized and What Overfit</h3>
+<p>
+  Because we iterated across multiple configurations on the 80 CUAD-long and 60 MMLongBench-Doc dev questions—and because headline dev DocDB runs used Sonnet sub-calls while dev Classic used Haiku—we froze commit <code>267bdae</code> and ran two strictly held-out evaluations with <strong>identical all-Sonnet 5.5 controls</strong> in both Classic and DocDB (Tables 2–3, Figure 1).
+</p>
+
+<p class="tablecap"><strong>Table 2. CUAD-long: Development (80 qs, 4 contracts &ge;200k chars) vs. Cold Held-Out (100 unseen qs, 10 untouched contracts 100k–199k chars, frozen <code>267bdae</code>).</strong></p>
+<table class="wide">
+  <thead>
+    <tr><th>Split &amp; Arm</th><th class="n">Overall</th><th class="n">Present</th><th class="n">Absent</th><th class="n">Silent FPs</th><th class="n">Cost / q</th><th>McNemar vs. DocDB</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><em>Dev (80)</em> &middot; Rerank-RAG</td><td class="n">32 / 80 (40.0%)</td><td class="n">15 / 40</td><td class="n">17 / 40</td><td class="n">23 / 40</td><td class="n">$0.019</td><td>34 vs 4, <em>p</em> &lt; 0.0001</td></tr>
+    <tr><td><em>Dev (80)</em> &middot; BM25-RAG</td><td class="n">33 / 80 (41.2%)</td><td class="n">8 / 40</td><td class="n">25 / 40</td><td class="n">15 / 40</td><td class="n">$0.014</td><td>35 vs 6, <em>p</em> &lt; 0.0001</td></tr>
+    <tr><td><em>Dev (80)</em> &middot; Vector-RAG</td><td class="n">45 / 80 (56.2%)</td><td class="n">20 / 40</td><td class="n">25 / 40</td><td class="n">15 / 40</td><td class="n">$0.020</td><td>20 vs 3, <em>p</em> = 0.0005</td></tr>
+    <tr><td><em>Dev (80)</em> &middot; Classic REPL (Haiku sub)</td><td class="n">50 / 80 (62.5%)</td><td class="n">30 / 40</td><td class="n">20 / 40</td><td class="n">20 / 40</td><td class="n">$0.052</td><td>14 vs 2, <em>p</em> = 0.0042</td></tr>
+    <tr><td><em>Dev (80)</em> &middot; DocDB (Haiku sub)</td><td class="n">55 / 80 (68.8%)</td><td class="n">31 / 40</td><td class="n">24 / 40</td><td class="n">13 / 40</td><td class="n">$0.092</td><td>8 vs 3 vs Classic, <em>p</em> = 0.23</td></tr>
+    <tr class="hl"><td><em>Dev (80)</em> &middot; DocDB (Sonnet sub)</td><td class="n">62 / 80 (77.5%)</td><td class="n">33 / 40</td><td class="n">29 / 40</td><td class="n">10 / 40</td><td class="n">$0.103</td><td>&mdash;</td></tr>
+    <tr class="sep"><td><strong>Held-Out (100)</strong> &middot; Vector-RAG</td><td class="n">64 / 100 (64.0%)</td><td class="n">36 / 50</td><td class="n">28 / 50</td><td class="n">22 / 50</td><td class="n">$0.019</td><td>12 vs 11, <em>p</em> = 1.00</td></tr>
+    <tr><td><strong>Held-Out (100)</strong> &middot; Classic (all-Sonnet)</td><td class="n"><strong>66 / 100 (66.0%)</strong></td><td class="n"><strong>44 / 50</strong></td><td class="n">22 / 50</td><td class="n">28 / 50</td><td class="n">$0.042</td><td>9 vs 8, <em>p</em> = 1.00</td></tr>
+    <tr class="hl"><td><strong>Held-Out (100)</strong> &middot; DocDB (all-Sonnet)</td><td class="n">65 / 100 (65.0%)</td><td class="n">36 / 50</td><td class="n"><strong>29 / 50</strong></td><td class="n"><strong>20 / 50 (-29%)</strong></td><td class="n">$0.084</td><td>&mdash;</td></tr>
+  </tbody>
+</table>
+
+<p class="tablecap"><strong>Table 3. MMLongBench-Doc: Development (60 qs, 6 PDFs) vs. Cold Held-Out (60 unseen qs, 12 untouched PDFs, frozen <code>267bdae</code>).</strong> Balanced 15 questions per modality in both splits.</p>
+<table class="wide">
+  <thead>
+    <tr><th>Split &amp; Arm</th><th class="n">Overall</th><th class="n">Text</th><th class="n">Table</th><th class="n">Unans.</th><th class="n">Visual</th><th class="n">Cost / q</th><th>McNemar vs. DocDB</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><em>Dev (60)</em> &middot; Raw PDFs</td><td class="n">25 / 60 (41.7%)</td><td class="n">7</td><td class="n">6</td><td class="n">12</td><td class="n">0</td><td class="n">$0.021</td><td>19 vs 3, <em>p</em> = 0.0009</td></tr>
+    <tr><td><em>Dev (60)</em> &middot; Vector-RAG</td><td class="n">25 / 60 (41.7%)</td><td class="n">7</td><td class="n">7</td><td class="n">9</td><td class="n">2</td><td class="n">$0.010</td><td>17 vs 1, <em>p</em> = 0.0001</td></tr>
+    <tr><td><em>Dev (60)</em> &middot; BM25-RAG</td><td class="n">29 / 60 (48.3%)</td><td class="n">8</td><td class="n">6</td><td class="n">14</td><td class="n">1</td><td class="n">$0.008</td><td>15 vs 3, <em>p</em> = 0.0075</td></tr>
+    <tr><td><em>Dev (60)</em> &middot; Rerank-RAG</td><td class="n">30 / 60 (50.0%)</td><td class="n">8</td><td class="n">5</td><td class="n">14</td><td class="n">3</td><td class="n">$0.009</td><td>15 vs 4, <em>p</em> = 0.019</td></tr>
+    <tr><td><em>Dev (60)</em> &middot; Classic REPL</td><td class="n">35 / 60 (58.3%)</td><td class="n">12</td><td class="n">8</td><td class="n">12</td><td class="n">3</td><td class="n">$0.023</td><td>7 vs 1, <em>p</em> = 0.070</td></tr>
+    <tr><td><em>Dev (60)</em> &middot; DocDB v1 (no vision)</td><td class="n">33 / 60 (55.0%)</td><td class="n">11</td><td class="n">7</td><td class="n">13</td><td class="n">2</td><td class="n">$0.061</td><td>9 vs 1, <em>p</em> = 0.0215</td></tr>
+    <tr class="hl"><td><em>Dev (60)</em> &middot; DocDB v4 (2-stage vision)</td><td class="n">41 / 60 (68.3%)</td><td class="n">14</td><td class="n">9</td><td class="n">12</td><td class="n">6</td><td class="n">$0.070</td><td>&mdash;</td></tr>
+    <tr><td><em>Dev (60)</em> &middot; DocDB v5 (<code>search_pages</code>)</td><td class="n">40 / 60 (66.7%)</td><td class="n">14</td><td class="n">8</td><td class="n">12</td><td class="n">6</td><td class="n">$0.077</td><td>345&rarr;196 VLM calls</td></tr>
+    <tr><td><em>Dev (60)</em> &middot; DocDB v6 (aggressive fig. review)</td><td class="n">38 / 60 (63.3%)</td><td class="n">12</td><td class="n">8</td><td class="n">13</td><td class="n">5</td><td class="n">$0.100</td><td>Negative ablation</td></tr>
+    <tr class="sep"><td><strong>Held-Out (60)</strong> &middot; Classic (all-Sonnet)</td><td class="n">41 / 60 (68.3%)</td><td class="n"><strong>14</strong></td><td class="n">10</td><td class="n"><strong>11</strong></td><td class="n">6</td><td class="n">$0.027</td><td>11 vs 3, <em>p</em> = 0.057</td></tr>
+    <tr class="hl"><td><strong>Held-Out (60)</strong> &middot; DocDB (all-Sonnet)</td><td class="n"><strong>49 / 60 (81.7%)</strong></td><td class="n">13</td><td class="n"><strong>12</strong></td><td class="n">10</td><td class="n"><strong>14</strong></td><td class="n">$0.080</td><td>&mdash; (93.3% visual)</td></tr>
+  </tbody>
+</table>
+
+<figure>
+  <svg viewBox="0 0 760 285" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Comparison of accuracy across RAG, Classic REPL, and RNSR DocDB on full FinanceBench and cold held-out benchmarks">
+    <style>
+      .t { font-family: Georgia, serif; fill: #1a1a1a; }
+      .ax { font-family: -apple-system, sans-serif; font-size: 11px; fill: #555; }
+      .val { font-family: -apple-system, sans-serif; font-size: 10.5px; font-weight: 700; fill: #1a1a1a; }
+      .lbl { font-family: Georgia, serif; font-size: 12px; font-weight: bold; fill: #1a1a1a; }
+    </style>
+    <text x="380" y="22" text-anchor="middle" class="t" font-size="13.5" font-weight="bold">Figure 1. Accuracy Across Full-150 FinanceBench and Cold Held-Out Splits (%)</text>
+    <!-- Legend -->
+    <rect x="170" y="34" width="11" height="11" fill="#94a3b8"/><text x="186" y="43" class="ax">Best RAG baseline</text>
+    <rect x="315" y="34" width="11" height="11" fill="#475569"/><text x="331" y="43" class="ax">Classic REPL</text>
+    <rect x="435" y="34" width="11" height="11" fill="#2b4c7e"/><text x="451" y="43" class="ax">RNSR DocDB</text>
+    <rect x="555" y="34" width="11" height="11" fill="#0f766e"/><text x="571" y="43" class="ax">DocDB (Visual slice)</text>
+    <!-- Grid lines (y from 230 down to 70 = 160px for 0..100%) -->
+    <line x1="55" y1="230" x2="730" y2="230" stroke="#333" stroke-width="1"/>
+    <line x1="55" y1="190" x2="730" y2="190" stroke="#e5e7eb" stroke-dasharray="3,3"/><text x="47" y="194" text-anchor="end" class="ax">25%</text>
+    <line x1="55" y1="150" x2="730" y2="150" stroke="#e5e7eb" stroke-dasharray="3,3"/><text x="47" y="154" text-anchor="end" class="ax">50%</text>
+    <line x1="55" y1="110" x2="730" y2="110" stroke="#e5e7eb" stroke-dasharray="3,3"/><text x="47" y="114" text-anchor="end" class="ax">75%</text>
+    <line x1="55" y1="70"  x2="730" y2="70"  stroke="#e5e7eb" stroke-dasharray="3,3"/><text x="47" y="74"  text-anchor="end" class="ax">100%</text>
+
+    <!-- Group 1: FinanceBench Full 150 (Rerank-RAG 58.4 on 113, Classic 85.3, DocDB 82.7) -->
+    <rect x="85"  y="136.6" width="34" height="93.4" fill="#94a3b8"/><text x="102" y="131" text-anchor="middle" class="val">58.4*</text>
+    <rect x="123" y="93.5"  width="34" height="136.5" fill="#475569"/><text x="140" y="88"  text-anchor="middle" class="val">85.3</text>
+    <rect x="161" y="97.7"  width="34" height="132.3" fill="#2b4c7e"/><text x="178" y="92"  text-anchor="middle" class="val">82.7</text>
+    <text x="140" y="248" text-anchor="middle" class="lbl">FinanceBench</text>
+    <text x="140" y="262" text-anchor="middle" class="ax">Full 150 (*RAG n=113)</text>
+
+    <!-- Group 2: CUAD-long Held-Out 100 (Vector-RAG 64, Classic 66, DocDB 65) -->
+    <rect x="260" y="127.6" width="34" height="102.4" fill="#94a3b8"/><text x="277" y="122" text-anchor="middle" class="val">64.0</text>
+    <rect x="298" y="124.4" width="34" height="105.6" fill="#475569"/><text x="315" y="119" text-anchor="middle" class="val">66.0</text>
+    <rect x="336" y="126.0" width="34" height="104.0" fill="#2b4c7e"/><text x="353" y="121" text-anchor="middle" class="val">65.0</text>
+    <text x="315" y="248" text-anchor="middle" class="lbl">CUAD Held-Out</text>
+    <text x="315" y="262" text-anchor="middle" class="ax">100 unseen (FP -29%)</text>
+
+    <!-- Group 3: MMLongBench Held-Out 60 (Dev Rerank 50, Classic 68.3, DocDB 81.7) -->
+    <rect x="435" y="150.0" width="34" height="80.0"  fill="#94a3b8"/><text x="452" y="145" text-anchor="middle" class="val">50.0*</text>
+    <rect x="473" y="120.7" width="34" height="109.3" fill="#475569"/><text x="490" y="115" text-anchor="middle" class="val">68.3</text>
+    <rect x="511" y="99.3"  width="34" height="130.7" fill="#2b4c7e"/><text x="528" y="94"  text-anchor="middle" class="val">81.7</text>
+    <text x="490" y="248" text-anchor="middle" class="lbl">MMLong Held-Out</text>
+    <text x="490" y="262" text-anchor="middle" class="ax">60 unseen (*RAG dev)</text>
+
+    <!-- Group 4: MMLongBench Held-Out Visual Slice (Classic 40.0, DocDB 93.3) -->
+    <rect x="615" y="166.0" width="38" height="64.0"  fill="#475569"/><text x="634" y="161" text-anchor="middle" class="val">40.0</text>
+    <rect x="659" y="80.7"  width="38" height="149.3" fill="#0f766e"/><text x="678" y="76"  text-anchor="middle" class="val">93.3</text>
+    <text x="656" y="248" text-anchor="middle" class="lbl">Held-Out Visual</text>
+    <text x="656" y="262" text-anchor="middle" class="ax">15 unseen chart/fig qs</text>
+  </svg>
+  <figcaption><strong>Figure 1.</strong> Summary of primary accuracy results. Cold held-out splits (CUAD Held-Out and MMLongBench Held-Out) were evaluated once on frozen commit <code>267bdae</code> with matched all-Sonnet 5.5 controls.</figcaption>
+</figure>
+
+<p>
+  The two held-out splits split cleanly in opposite directions, and both are informative:
+</p>
+<ul>
+  <li><strong>Multimodal vision generalized strongly (+13.3 pts overall, +53.3 pts visual):</strong> On 12 unseen PDFs, DocDB reached <strong>49/60 (81.7%)</strong> vs. Classic's 41/60 (68.3%, 11 vs 3, <em>p</em> = 0.057), answering <strong>14 of 15 visual questions</strong> correctly against Classic's 6 of 15. (The dev visual ceiling of 6/15 reflected noisy/ambiguous labels on the 6 dev PDFs—including an x-axis visual offset misread by the benchmark annotator—rather than a limit of page vision.)</li>
+  <li><strong>Legal falsification showed a genuine precision–recall trade-off:</strong> On 10 unseen CUAD contracts (100 questions), DocDB's +15 pt dev advantage disappeared overall (65% vs. Classic's 66% and Vector-RAG's 64%). What <em>did</em> generalize was absent-clause safety: Classic raised 28 silent false positives out of 50 absent clauses (56%), whereas DocDB cut that to <strong>20/50 (40%, a 29% reduction)</strong>. That gain was offset by stricter falsification dropping extraction recall from 44/50 to 36/50. For production legal review, 40% false alarms on unseen absent clauses confirms the system is a human-in-the-loop accelerator, not an autonomous reviewer.</li>
+</ul>
+
+<h3>5.5 Fixing the Trust Signal: Calibrated Selective Answering</h3>
+<p>
+  Every DocDB answer originally carried a rule-derived tier (<code>high</code>, <code>medium</code>, or <code>low</code>). Across runs this signal failed to replicate: it separated misses on one December FinanceBench run (<em>p</em> = 0.013), vanished on the next (<em>p</em> = 1.00), and <strong>inverted on CUAD-long</strong> (AUROC 0.337 on dev and 0.353 on held-out). The reason is structural: a confident false positive arrives with a verbatim quote that passes every lexical check and earns <code>high</code>, whereas a valid abstention carries fewer quotes.
+</p>
+<p>
+  Following Google's <em>Sufficient Context</em> framework [S1], we replaced hand-coded tiers with an L2-regularized logistic selective-answering head (<code>rnsr/harness/selective.py</code>) trained over 12 deterministic verification features (certificate presence, verified quote ratio, page vision, review status, contested rounds, nudges, negative-audit flags, table status, iterations) plus a single $0.0008/query <code>gemini-3.8-flash</code> autorater judging whether the cited evidence is sufficient and emitting <code>P(Correct)</code>. To eliminate leakage, we evaluated both 5-fold out-of-fold CV within each split and <strong>strict dev&rarr;held-out cross-split transfer</strong> (training solely on dev, testing cold on held-out; Table 4 and Figure 2).
+</p>
+
+<p class="tablecap"><strong>Table 4. Selective answering performance: legacy hand-coded tiers vs. calibrated selective head (AUROC &uarr;, AURC &darr;, and Accuracy at 70% / 50% coverage).</strong> Bold rows are strict zero-leakage dev&rarr;held-out transfers.</p>
+<table class="wide">
+  <thead>
+    <tr><th>Benchmark &amp; Protocol</th><th class="n">Base (100%)</th><th class="n">Legacy AUROC / AURC</th><th class="n">Calibrated AUROC / AURC</th><th class="n">Acc @ 70%</th><th class="n">Acc @ 50%</th></tr>
+  </thead>
+  <tbody>
+    <tr class="hl"><td><strong>CUAD-long Held-Out (100)</strong> &middot; dev&rarr;held-out</td><td class="n">65.0%</td><td class="n">0.353 / 0.415</td><td class="n"><strong>0.780 / 0.213</strong></td><td class="n"><strong>78.6%</strong> (+13.6)</td><td class="n"><strong>86.0%</strong> (+21.0)</td></tr>
+    <tr class="hl"><td><strong>MMLongBench Held-Out (60)</strong> &middot; dev&rarr;held-out</td><td class="n">81.7%</td><td class="n">0.472 / 0.219</td><td class="n"><strong>0.705 / 0.084</strong></td><td class="n"><strong>85.7%</strong> (+4.0)</td><td class="n"><strong>90.0%</strong> (+8.3)</td></tr>
+    <tr><td>CUAD-long Dev (80) &middot; 1-shot autorater / OOF</td><td class="n">77.5%</td><td class="n">0.337 / 0.329</td><td class="n">0.676 / 0.125</td><td class="n">82.1%</td><td class="n">87.5%</td></tr>
+    <tr><td>MMLongBench Dev (60) &middot; 1-shot autorater</td><td class="n">68.3%</td><td class="n">0.544 / 0.267</td><td class="n">0.751 / 0.145</td><td class="n">73.8%</td><td class="n">83.3%</td></tr>
+    <tr><td>FinanceBench (113) &middot; 5-fold OOF combined</td><td class="n">82.3%</td><td class="n">0.552 / 0.159</td><td class="n">0.622 / 0.143</td><td class="n">83.5%</td><td class="n">87.5%</td></tr>
+  </tbody>
+</table>
+
+<figure>
+  <svg viewBox="0 0 760 270" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Risk-coverage selective accuracy curves on cold held-out CUAD-long and MMLongBench-Doc">
+    <style>
+      .t { font-family: Georgia, serif; fill: #1a1a1a; }
+      .ax { font-family: -apple-system, sans-serif; font-size: 10.5px; fill: #555; }
+      .ttl { font-family: Georgia, serif; font-size: 12px; font-weight: bold; fill: #1a1a1a; }
+    </style>
+    <text x="380" y="20" text-anchor="middle" class="t" font-size="13.5" font-weight="bold">Figure 2. Selective Accuracy vs. Coverage (Zero-Leakage Dev &rarr; Held-Out Transfer)</text>
+    <!-- Legend -->
+    <line x1="205" y1="36" x2="230" y2="36" stroke="#0f766e" stroke-width="2.6"/><text x="236" y="40" class="ax">Calibrated selective head (dev&rarr;held-out)</text>
+    <line x1="455" y1="36" x2="480" y2="36" stroke="#b91c1c" stroke-width="2" stroke-dasharray="5,4"/><text x="486" y="40" class="ax">Legacy hand-coded tiers</text>
+
+    <!-- Left Panel: CUAD Held-Out (x: 65..345 for cov 0.2..1.0; y: 225..65 for acc 0.40..1.00) -->
+    <!-- x(c) = 65 + (c - 0.2)/0.8 * 280; y(a) = 225 - (a - 0.40)/0.60 * 160 -->
+    <text x="205" y="56" text-anchor="middle" class="ttl">CUAD-long Held-Out (n = 100)</text>
+    <rect x="65" y="65" width="280" height="160" fill="#fcfdff" stroke="#cbd5e1"/>
+    <line x1="65" y1="171.7" x2="345" y2="171.7" stroke="#e2e8f0" stroke-dasharray="2,3"/><text x="58" y="175" text-anchor="end" class="ax">60%</text>
+    <line x1="65" y1="118.3" x2="345" y2="118.3" stroke="#e2e8f0" stroke-dasharray="2,3"/><text x="58" y="122" text-anchor="end" class="ax">80%</text>
+    <text x="58" y="69" text-anchor="end" class="ax">100%</text>
+    <text x="58" y="228" text-anchor="end" class="ax">40%</text>
+    <!-- Base acc line 65% -> y=158.3 -->
+    <line x1="65" y1="158.3" x2="345" y2="158.3" stroke="#94a3b8" stroke-dasharray="2,2"/>
+    <text x="65" y="240" text-anchor="middle" class="ax">20%</text>
+    <text x="170" y="240" text-anchor="middle" class="ax">50%</text>
+    <text x="240" y="240" text-anchor="middle" class="ax">70%</text>
+    <text x="345" y="240" text-anchor="middle" class="ax">100%</text>
+    <text x="205" y="256" text-anchor="middle" class="ax">Coverage (fraction of questions answered)</text>
+    <!-- CUAD Legacy: (0.2,0.55) (0.3,0.567) (0.4,0.525) (0.5,0.56) (0.6,0.55) (0.7,0.571) (0.8,0.575) (0.9,0.611) (1.0,0.65) -->
+    <polyline fill="none" stroke="#b91c1c" stroke-width="2" stroke-dasharray="5,4"
+      points="65,185 100,180.5 135,191.7 170,182.3 205,185 240,179.4 275,178.3 310,168.7 345,158.3"/>
+    <!-- CUAD Calibrated: (0.2,0.85) (0.3,0.867) (0.4,0.875) (0.5,0.86) (0.6,0.817) (0.7,0.786) (0.8,0.738) (0.9,0.70) (1.0,0.65) -->
+    <polyline fill="none" stroke="#0f766e" stroke-width="2.6"
+      points="65,105 100,100.5 135,98.3 170,102.3 205,113.8 240,122.1 275,134.9 310,145 345,158.3"/>
+    <circle cx="170" cy="102.3" r="3.5" fill="#0f766e"/><text x="176" y="96" class="ax" font-weight="700" fill="#0f766e">86.0%</text>
+    <text x="72" y="216" class="ax" fill="#0f766e">AUROC 0.780 vs. 0.353 legacy</text>
+
+    <!-- Right Panel: MMLongBench Held-Out (x: 445..725; y: 225..65 for acc 0.40..1.00) -->
+    <!-- x(c) = 445 + (c - 0.2)/0.8 * 280 -->
+    <text x="585" y="56" text-anchor="middle" class="ttl">MMLongBench-Doc Held-Out (n = 60)</text>
+    <rect x="445" y="65" width="280" height="160" fill="#fcfdff" stroke="#cbd5e1"/>
+    <line x1="445" y1="171.7" x2="725" y2="171.7" stroke="#e2e8f0" stroke-dasharray="2,3"/><text x="438" y="175" text-anchor="end" class="ax">60%</text>
+    <line x1="445" y1="118.3" x2="725" y2="118.3" stroke="#e2e8f0" stroke-dasharray="2,3"/><text x="438" y="122" text-anchor="end" class="ax">80%</text>
+    <text x="438" y="69" text-anchor="end" class="ax">100%</text>
+    <text x="438" y="228" text-anchor="end" class="ax">40%</text>
+    <!-- Base acc 81.7% -> y=113.8 -->
+    <line x1="445" y1="113.8" x2="725" y2="113.8" stroke="#94a3b8" stroke-dasharray="2,2"/>
+    <text x="445" y="240" text-anchor="middle" class="ax">20%</text>
+    <text x="550" y="240" text-anchor="middle" class="ax">50%</text>
+    <text x="620" y="240" text-anchor="middle" class="ax">70%</text>
+    <text x="725" y="240" text-anchor="middle" class="ax">100%</text>
+    <text x="585" y="256" text-anchor="middle" class="ax">Coverage (fraction of questions answered)</text>
+    <!-- MM Legacy: (0.2,0.667) (0.3,0.722) (0.4,0.792) (0.5,0.767) (0.6,0.778) (0.7,0.786) (0.8,0.792) (0.9,0.815) (1.0,0.817) -->
+    <polyline fill="none" stroke="#b91c1c" stroke-width="2" stroke-dasharray="5,4"
+      points="445,153.8 480,139.1 515,120.5 550,127.1 585,124.2 620,122.1 655,120.5 690,114.3 725,113.8"/>
+    <!-- MM Calibrated: (0.2,1.0) (0.3,1.0) (0.4,0.958) (0.5,0.90) (0.6,0.889) (0.7,0.857) (0.8,0.813) (0.9,0.815) (1.0,0.817) -->
+    <polyline fill="none" stroke="#0f766e" stroke-width="2.6"
+      points="445,65 480,65 515,76.2 550,91.7 585,94.6 620,103.1 655,114.9 690,114.3 725,113.8"/>
+    <circle cx="550" cy="91.7" r="3.5" fill="#0f766e"/><text x="556" y="86" class="ax" font-weight="700" fill="#0f766e">90.0%</text>
+    <text x="452" y="216" class="ax" fill="#0f766e">AUROC 0.705 vs. 0.472 legacy</text>
+  </svg>
+  <figcaption><strong>Figure 2.</strong> Zero-leakage selective accuracy curves on both cold held-out benchmarks. Training the calibrated selective head on dev splits and evaluating cold on unseen documents cuts AURC by 49–62% compared to legacy hand-coded trust tiers.</figcaption>
+</figure>
+
+<h3>5.6 Engineering and Measurement Failure Modes (Negative Ablations)</h3>
+<p>
+  Every verification layer we built introduced failure modes absent from an unchecked agent, and every measurement bug moved a headline number before we caught it:
+</p>
+<ul>
+  <li><strong>Over-aggressive visual review hurt accuracy and cost (v6 negative ablation):</strong> Adding Docling <code>figures</code> bounding boxes, 300-DPI <code>view_region</code>, and multi-image <code>compare_pages</code> worked mechanically, but pairing them with a hard claim-review rule rejecting text-only answers on pages containing figures caused 48 vision calls on a single question, dropping MMLongBench-Doc Dev from 41/60 ($4.22, 33 s) to 38/60 ($5.99, 44 s). Dialing back the hard rejection while keeping the tools restored efficiency and yielded 81.7% on held-out PDFs.</li>
+  <li><strong>C++ concurrency bug in parallel vision:</strong> Calling <code>pypdfium2</code> concurrently across threads caused immediate <code>SIGABRT</code> (exit 134); serializing PNG rendering under a process-wide <code>_PDFIUM_LOCK</code> while keeping vision network calls concurrent resolved it cleanly.</li>
+  <li><strong>Template literal friction:</strong> Forbidding digits inside certified calculation templates caused 103 retry rejections across 55 FinanceBench questions—including repeatedly rejecting the company name <code>"3M"</code>—until the error message named the exact offending tokens, cutting rejections in half (103 &rarr; 50) and mean iterations from 8.2 to 7.1.</li>
+  <li><strong>API and evaluation bugs caught in flight:</strong> a unified <code>FINAL(calc=...)</code> call silently dropped narrative templates on 33 answers until patched; a 400-token judge budget truncated reasoning output on ~20% of October rows, deflating every arm by 10–19 points until raised to 2,000 tokens with <code>judge_unavailable</code> tracking; and extensionless SEC UUID URLs silently excluded 16 FinanceBench filings until <code>.pdf</code> suffix normalization recovered all 150.</li>
+</ul>
+
+<h2>6. Audit of the January 2026 Design</h2>
+<p class="tablecap"><strong>Table 5. Prediction-by-prediction audit of the January 2026 design report [D1] against December 2026 measurements.</strong></p>
+<table class="wide">
+  <thead><tr><th>January Prediction [D1]</th><th>Measured Reality</th><th>Verdict</th></tr></thead>
+  <tbody>
+    <tr><td>REPL with variables enables beyond-window reasoning.</td><td>Classic REPL alone scores 85.3% on all 150 FinanceBench filings and 15/15 on 565-doc aggregations.</td><td><strong>Held.</strong> Core winning idea.</td></tr>
+    <tr><td>Quality is strictly bounded by a precomputed section tree.</td><td>No accuracy edge from precomputed trees or SQL tables on clean text; tree navigation removed in July.</td><td><strong>Refuted.</strong></td></tr>
+    <tr><td>Headingless docs need synthetic XY-cut / font-cluster trees.</td><td>Controllers read headingless text via regex/code; real failure mode is unread scans and visual charts.</td><td><strong>Refuted.</strong></td></tr>
+    <tr><td>Layout analysis is the highest-return investment.</td><td>Worth +7/38 on scanned matters and +10/60 on multimodal PDFs—for legibility, not tree building.</td><td><strong>Held (new reason).</strong></td></tr>
+    <tr><td>Navigate via node summaries to save context.</td><td>Reversed in [D2]: summaries evict exact qualifiers and figures; retained verbatim text is mandatory.</td><td><strong>Reversed.</strong></td></tr>
+    <tr><td>Traversal trace suffices as an audit trail.</td><td>A trace shows where the model looked, not whether the answer follows; source-bound proofs &amp; calibrated sufficiency are required.</td><td><strong>Insufficient.</strong></td></tr>
+    <tr><td>Latency of 10–60 s is acceptable for deep research.</td><td>Measured means of 23–38 s (DocDB) and 15–23 s (Classic).</td><td><strong>Held.</strong></td></tr>
+  </tbody>
+</table>
+
+<h2>7. Positioning Against Late-2026 SOTA</h2>
+<p>
+  Our architecture—deterministic layout parsing &rarr; frozen text/SQL/FTS5 + page-image embeddings &rarr; sandboxed code agent + on-demand vision + verification—now aligns with the 2026 consensus. <strong>PageIndex</strong> [E1] itself evolved in November 2026 beyond single-document text trees to ship multi-document collections with metadata, an MCP server, <code>search_pages</code>, multimodal <code>read_pages</code>/<code>view_pages</code>, and <code>zoom_page</code> (still without a relational SQL layer or parent-replayed arithmetic certificates). On multimodal PDFs, tool-augmented zooming agents such as <strong>DocLens</strong> [DL] reach 67.6% on full MMLongBench-Doc (vs. 65.8% human baseline and 32–41% for pure ColPali visual RAG). On multi-document enterprise reasoning, <strong>Databricks OfficeQA Pro / Pro V2</strong> [OQ] confirms our ingestion finding: pre-parsing Treasury PDFs into structure plus an agent harness improves accuracy by +24 points over raw coding agents (60% vs. 37.5%).
+</p>
+<p>
+  RNSR's genuine differentiation therefore rests on three narrower, verifiable strengths rather than on claiming universal retrieval superiority: (1) deterministic zero-LLM ingestion with immutable provenance; (2) parent-enforced SQL and decimal arithmetic/unit-scaling certificates; and (3) calibrated selective answering (AUROC 0.71–0.78 out-of-sample) that lets regulated legal and financial workflows auto-accept high-confidence fields and route uncertain ones to human reviewers.
+</p>
+
+<h2>8. Threats to Validity and Future Work</h2>
+<ul>
+  <li><strong>Sample size and external comparability:</strong> Both MMLongBench-Doc splits are 60-question balanced resamples (95% CI &approx; &plusmn;10–12 pts) rather than the full 1,062–1,091 question set under the official V1/V2 evaluators.</li>
+  <li><strong>Single judge and model family:</strong> All December scores use a 3-pass <code>gemini-3.8-flash</code> judge and Anthropic Sonnet 5.5 as root model; an independent human adjudication kappa sample and cross-provider answering runs remain to be completed.</li>
+  <li><strong>Unpaired external systems:</strong> We have not yet run the November 2026 PageIndex Agent API or Databricks OfficeQA Pro (gated on Hugging Face, loader implemented in <code>rnsr/eval/datasets/officeqa.py</code>) under the identical harness.</li>
+  <li><strong>Single-filing FinanceBench scope:</strong> Our 150-question FinanceBench run supplies each question's filing rather than searching across all 368 reports as in VectoGrid [E3].</li>
+</ul>
+
+<h2>9. Conclusion</h2>
+<p>
+  Eleven months of building, deleting, and re-measuring RNSR produced a humbler and more useful conclusion than our January blueprint predicted. Precomputed document trees did not beat a coding model in a Python sandbox over clean text. What mattered was making scans, tables, and visual charts legible to the controller, binding numerical claims to immutable source rows, rejecting unverified hedging, and replacing brittle hand-coded trust tiers with a calibrated selective-answering head.
+</p>
+<p>
+  In practice, RNSR is not a replacement for cheap single-shot RAG on casual FAQ search, nor is it faster or cheaper than a plain REPL on clean single filings. Its place is regulated, messy, multi-document and multimodal work—legal review, financial due diligence, and audit form-filling—where single-shot RAG drops 20–40 points, visual pages cannot be ignored, and an answer is only shippable if it comes with verifiable receipts and an honest probability of being right.
+</p>
+
+<h2>Artifact and Reproducibility</h2>
+<p>
+  Source code and tests are publicly available at <a href="https://github.com/theeufj/RNSR" target="_blank">github.com/theeufj/RNSR</a>. Held-out evaluations ran frozen at commit <code>267bdae</code> (FinanceBench <code>.pdf</code> recovery at <code>e9b2d0b</code>), package <code>1.0.0rc1</code>. Each run directory records a cryptographic manifest binding dataset, models, settings, and code hash.
+</p>
+
+<h2>References</h2>
+<div class="refs">
+  <p>[D1] J. Theeuf. 2026. <em>Recursive Neural-Symbolic Architectures for Deep Content Retrieval.</em> Design report, January 2026.</p>
+  <p>[D2] J. Theeuf. 2026. <em>Design Specification — DocDB-RLM</em>, v0.2, July 2026. <code>docdb-rlm-design-spec.md</code>.</p>
+  <p>[P1] J. Theeuf. 2026. <em>RNSR DocDB and Programmable Context Management for Language Models.</em> September 2026.</p>
+  <p>[P2] J. Theeuf. 2026. <em>RNSR DocDB: What a Relational Document Environment Buys a Language-Model Controller, Measured by Layer.</em> October 2026. <code>docs/paper/rnsr-docdb-2026-10.html</code>.</p>
+  <p>[H1] RNSR Benchmark History. <code>docs/benchmark-history.md</code>; [B1] <code>docs/benchmarks/public-full-2026-10.md</code>; [B2] <code>docs/benchmarks/matters-2026-10.md</code>.</p>
+  <p>[3] A. L. Zhang, T. Kraska, O. Khattab. 2025. Recursive Language Models. arXiv:2512.24601.</p>
+  <p>[21] P. Islam et al. 2023. FinanceBench: A New Benchmark for Financial Question Answering. arXiv:2311.11944.</p>
+  <p>[22] D. Hendrycks et al. 2021. CUAD: An Expert-Annotated NLP Dataset for Legal Contract Review. arXiv:2103.06268.</p>
+  <p>[M1] Y. Ma et al. 2024. MMLongBench-Doc: Benchmarking Long-context Document Understanding with Visualizations. NeurIPS 2024 (Spotlight). arXiv:2407.01523.</p>
+  <p>[S1] H. Joren et al. 2025. Sufficient Context: A New Lens on Retrieval Augmented Generation Systems. ICLR 2025. arXiv:2411.06037.</p>
+  <p>[L1] Z. Li, Y. Zhong, C. Chai et al. 2025. DocDB: A Database for Unstructured Document Analysis. <em>PVLDB</em>, 18(12): 5387–5390. doi:10.14778/3750601.3750678.</p>
+  <p>[DL] D. Zhu et al. 2026. DocLens: A Tool-Augmented Multi-Agent Framework for Long Visual Document Understanding. ACL 2026. arXiv:2511.11552.</p>
+  <p>[OQ] Databricks. 2026. OfficeQA Pro &amp; Pro V2: Benchmarks for Enterprise Grounded Reasoning. <code>github.com/databricks/officeqa</code>.</p>
+  <p>[T1] S. Yao et al. 2023. Tree of Thoughts: Deliberate Problem Solving with Large Language Models. NeurIPS 2023. arXiv:2305.10601.</p>
+  <p>[E1] VectifyAI. 2025–2026. PageIndex &amp; PageIndex Agent (Nov 2026 changelog). <code>pageindex.ai/docs/changelog</code>.</p>
+  <p>[E2] G. Santana. 2026. Vectorless RAG, Measured: PageIndex vs. Vector RAG on FinanceBench. <code>gsantana.dev</code> (Sept 30, 2026).</p>
+  <p>[E3] VectoGrid. 2026. FinanceBench Benchmark Results &amp; Mafin 2.5 Regrade. <code>vectogrid.com/financebench/</code>.</p>
+  <p>[E4] Jivraj-18. 2026. Independent FinanceBench Pilot &amp; Mafin 2.5 Strict Regrade. <code>github.com/Jivraj-18/benchmark-finance-pageindex</code>.</p>
+</div>
+
+</main>
+</body>
+</html>

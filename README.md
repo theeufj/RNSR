@@ -18,9 +18,33 @@ honest limits (all December 2026 scores re-judged offline with 3 passes of
 |---|---:|---:|---:|---:|---:|---:|---:|---|
 | **CUAD-long** (80 qs, 4 contracts ≥200k chars) | 33 / 80 (41.2%) | 45 / 80 (56.2%) | 32 / 80 (40.0%) | – | – | 50 / 80 (62.5%) | **62 / 80 (77.5%)** | **+21.3 pts** vs Vector-RAG ($p = 0.0005$); **+15.0 pts** vs Classic ($p = 0.0042$); silent false positives halved (20 → 10 / 40). |
 | **MMLongBench-Doc** (60 qs, 6 real long PDFs) | 29 / 60 (48.3%) | 25 / 60 (41.7%) | 30 / 60 (50.0%) | 25 / 60 (41.7%) | – | 35 / 60 (58.3%) | **41 / 60 (68.3%)** *(40/60 w/ `search_pages`)* | **+26.7 pts** vs Vector-RAG ($p = 0.0001$) & Raw PDFs ($p = 0.0009$); **+18.3 pts** vs Rerank-RAG ($p = 0.019$); **+10.0 pts** vs Classic ($p = 0.070$). |
-| **FinanceBench** (113 real SEC filings, 6-entry overlay) | 47 / 113 (41.6%) | – | 66 / 113 (58.4%) | – | 90 / 113 (79.6%) | **94 / 113 (83.2%)** | 93 / 113 (82.3%) | **+40.7 pts** vs BM25-RAG & **+23.9 pts** vs Rerank-RAG (both $p < 0.0001$); ties Classic ($p = 1.00$; 0 genuine factual errors on 101 clean qs). |
+| **FinanceBench** (113 questions over real SEC filings, 6-entry overlay; see exclusions below) | 47 / 113 (41.6%) | – | 66 / 113 (58.4%) | – | 90 / 113 (79.6%) | **94 / 113 (83.2%)** | 93 / 113 (82.3%) | **+40.7 pts** vs BM25-RAG & **+23.9 pts** vs Rerank-RAG (both $p < 0.0001$); ties Classic ($p = 1.00$; 0 genuine factual errors on 101 clean qs). |
 | **Dense hetero matter** (38 qs, 565 docs, 34 scans) | – | – | – | 30 / 38 (78.9%) | 24 / 38 (63.2%) | 37 / 38 (97.4%) | **38 / 38 (100%)** | Beyond-window stuffing drops to 24/38; raw files miss 7 scanned-invoice totals. |
 | **Poisoned-matter / hard** (40 qs, up to ~120k chars) | – | – | – | – | – | **40 / 40** | **40 / 40** | Both catch every decoy/conflict/missing-doc/table trap; DocDB adds 0 `low` false alarms (28 high, 12 medium). |
+
+**FinanceBench exclusions.** The public set has 150 questions; 20 were skipped
+because the filing URL no longer returns a PDF. Seventeen of the remaining 130
+were excluded from every arm because ingestion
+did not produce a corpus: 16 questions over 10 filings whose cached PDF has no
+`.pdf` suffix, which the extension-based ingest dispatcher rejects, and 1
+blocked by corpus health (table validation 64.3%, below the 70% floor). Paired
+comparisons are unaffected, but absolute rates are over the 113 questions that
+ingested; counting the 17 as misses, DocDB is 93/130 (71.5%).
+
+**Controls.** The root model is `claude-sonnet-5-5` in every arm. The DocDB
+runs in the table also use it for sub-calls, claim review, and page vision; the
+Classic and RAG arms use `claude-haiku-5-5` for sub-calls (Classic makes about
+one per question). With `claude-haiku-5-5` sub-calls, DocDB was 55/80 on
+CUAD-long ($p = 0.23$ vs Classic) and 39/60 on MMLongBench-Doc ($p = 0.34$); a
+Classic arm with Sonnet sub-calls has not been run. DocDB was revised and rerun
+on the same CUAD-long and MMLongBench-Doc questions (three and five
+configurations), so those two rows are development-set results. The
+FinanceBench Classic and whole-document arms are 22 October answers re-judged
+in December; Classic's three repeats score 94, 96, and 96 of 113.
+
+A plain-English comparison against RAG, PageIndex, and ColPali, including
+published external numbers that are not paired with these runs, is in
+[RNSR vs. modern retrieval](docs/status/rnsr-vs-sota-2026-12-10.html).
 
 Key takeaways:
 
@@ -53,13 +77,16 @@ Key takeaways:
    [matter benchmarks](docs/benchmarks/matters-2026-10.md).
 4. **Remaining limits.** (a) Dense multi-panel charts/screenshots on
    MMLongBench-Doc `visual` still leave headroom (6/15); (b) DocDB costs
-   roughly 2–3× Classic and 5–7× single-shot RAG (`$8.22` vs `$4.16` Classic /
+   roughly 2–4× Classic and 5–8× single-shot RAG (`$8.22` vs `$4.16` Classic /
    `$1.61` Vector-RAG on CUAD-long; `$4.22–$4.64` vs `$1.38` Classic / `$0.58`
    Vector-RAG on MMLongBench-Doc; `$9.67–$11.02` vs `$2.74` Classic / `$1.99`
-   Rerank-RAG on FinanceBench); (c) on CUAD-long, `low`-tier calibration still
-   does not separate below signed-off ($p = 0.50$).
+   Rerank-RAG on FinanceBench); (c) the `low` trust tier does not reliably
+   flag misses on the current runs: on CUAD-long `low` answers are right more
+   often than signed-off ones (13/15 vs 49/65, $p = 0.50$), and the
+   FinanceBench separation seen in the previous run did not replicate (see
+   [trust tiers](#evidence-certificates-and-trust-tiers)).
 
-Because paying 2–3× on plain within-window lookups buys no extra accuracy,
+Because paying 2–4× on plain within-window lookups buys no extra accuracy,
 `Settings` defaults to **adaptive routing** (`RNSR_ROUTING_MODE=auto`): clean,
 small lookup workloads run a lean REPL (`ls`/`grep`/`read` + parent quote
 verification) and escalate to full DocDB certificates and semantic claim review
@@ -137,11 +164,22 @@ and/or prose spans) and classification counts (`semantic_classify` +
 `annotation_version` pinning) are independently recomputed by the parent.
 
 A trust tier (`high` / `medium` / `low`) is a rule-derived review signal, not a
-calibrated probability of correctness. On FinanceBench, `low` reliably flags
-elevated miss risk (signed-off 84% vs `low` 44%, $p = 0.013$); on
-MMLongBench-Doc (`auto` routing), signed-off reaches 70% vs `low` 40%
-($p = 0.14$). On CUAD-long, corpus-wide absence probing eliminated the earlier
-tier inversion (signed-off 66.7% vs `low` 78.6%, $p = 0.53$). See
+calibrated probability of correctness, and on the runs behind the table above
+it does not reliably separate misses (signed-off = `high` + `medium`;
+two-sided Fisher exact):
+
+| Benchmark (run) | Signed-off correct | `low` correct | $p$ |
+|---|---:|---:|---:|
+| FinanceBench (93/113) | 89 / 108 (82.4%) | 4 / 5 (80.0%) | 1.00 |
+| MMLongBench-Doc (41/60) | 39 / 55 (70.9%) | 2 / 5 (40.0%) | 0.31 |
+| CUAD-long (62/80) | 49 / 65 (75.4%) | 13 / 15 (86.7%) | 0.50 |
+
+The FinanceBench separation reported for the previous run (87/104 vs 4/9,
+$p = 0.013$) did not replicate. On CUAD-long the direction is still inverted:
+`low` answers are right more often than signed-off ones, and `high` is the
+weakest tier (24/37); the earlier significant inversion (34/61 vs 17/19,
+$p = 0.007$) has shrunk to within noise. Treat `low` as a prompt for review,
+not as evidence of error. See
 [answer validation](docs/answer-validation.md) and
 [trust tiers](docs/trust-tiers.md).
 

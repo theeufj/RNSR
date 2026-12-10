@@ -266,7 +266,7 @@
       Here is what that actually buys you — and what it costs — measured head-to-head on real financial, legal, and visual PDFs.
     </p>
     <div class="meta-strip">
-      <span class="pill">Answering model held constant: Claude Sonnet 5.5</span>
+      <span class="pill">Root model held constant: Claude Sonnet 5.5 (DocDB sub-calls on Sonnet, baselines on Haiku)</span>
       <span class="pill">Judge: 3-pass Gemini 3.8 Flash (0 failed calls)</span>
       <span class="pill">3 public benchmarks · 253 real-doc questions</span>
       <span class="pill">Repo revision: a2f747b</span>
@@ -278,22 +278,22 @@
     <div class="kpi green">
       <div class="label">vs. Standard RAG</div>
       <div class="num">+18 to +41 pts</div>
-      <div class="sub">Statistically significant wins on every single public benchmark (p ≤ 0.019 everywhere; p &lt; 0.0005 on FinanceBench &amp; CUAD-long).</div>
+      <div class="sub">Statistically significant wins on every single public benchmark (p ≤ 0.019 everywhere; p ≤ 0.0005 on FinanceBench &amp; CUAD-long).</div>
     </div>
     <div class="kpi">
       <div class="label">vs. Plain Agentic REPL</div>
       <div class="num">+15 pts Legal</div>
-      <div class="sub">77.5% vs. 62.5% on long SEC contracts (p = 0.0042) &amp; +10 pts on multimodal PDFs (68.3% vs. 58.3%). Ties on clean single filings.</div>
+      <div class="sub">77.5% vs. 62.5% on long SEC contracts (p = 0.0042) &amp; +10 pts on multimodal PDFs (68.3% vs. 58.3%, p = 0.070). Ties on clean single filings.</div>
     </div>
     <div class="kpi green">
       <div class="label">vs. PageIndex</div>
-      <div class="num">~3× Cheaper</div>
-      <div class="sub">Matches PageIndex's strict FinanceBench accuracy (~87–91%) at ~$0.08–0.10/q vs. ~$0.33/q, with zero upfront LLM tree-building cost.</div>
+      <div class="num">Not Yet Paired</div>
+      <div class="sub">A published study has PageIndex at 87.0% (40/46) and ~$0.33/q on GPT-4.1; RNSR is 82.3% (93/113) at ~$0.09–0.10/q on Claude Sonnet 5.5. Different questions, models and judges, so this is context, not a head-to-head result.</div>
     </div>
     <div class="kpi amber">
       <div class="label">The Honest Trade-Off</div>
-      <div class="num">2–6× Higher Cost</div>
-      <div class="sub">~$0.07–$0.10 per query vs. ~$0.01 for Vector RAG and ~$0.02–$0.05 for Classic REPL. Built for high-stakes accuracy &amp; proof, not pennies-per-query search.</div>
+      <div class="num">2–8× Higher Cost</div>
+      <div class="sub">~$0.07–$0.10 per query: 2–4× Classic REPL (~$0.02–$0.05) and 5–8× Vector/Rerank RAG (~$0.01–$0.02). Built for high-stakes accuracy &amp; proof, not pennies-per-query search.</div>
     </div>
   </div>
 
@@ -301,7 +301,7 @@
   <section>
     <h2>1. Head-to-Head Results on Real Public Benchmarks</h2>
     <p class="lead">
-      Every bar below (except the purple external benchmark references) ran on the <strong>exact same documents, exact same answering model (Claude Sonnet 5.5), and exact same 3-pass judge</strong>.
+      Every bar below (except the purple external benchmark references) ran on the <strong>exact same documents, the same root model (Claude Sonnet 5.5), and the same 3-pass judge</strong>. DocDB also used Sonnet for sub-calls, review and page vision where the baselines used Haiku; with Haiku sub-calls DocDB scored 55/80 on CUAD-long and 39/60 on MMLongBench-Doc, ahead of Classic but not significantly (p = 0.23 and 0.34). DocDB was revised and rerun on these same legal and multimodal questions, so treat those two charts as development-set results.
     </p>
 
     <div class="bench-grid">
@@ -379,7 +379,7 @@
       <!-- FinanceBench -->
       <div class="bench-card">
         <h3>SEC Financial Filings (FinanceBench)</h3>
-        <div class="desc">113 real 10-K/10-Q questions (6-entry rounding overlay). On the 101 unambiguous questions, DocDB made 0 factual errors.</div>
+        <div class="desc">113 real 10-K/10-Q questions (6-entry rounding overlay). On the 101 unambiguous questions, DocDB made 0 factual errors. 17 further questions were dropped from every arm because the filing did not ingest (16 cached PDFs without a <code>.pdf</code> suffix, 1 corpus-health block); counting them as misses, DocDB is 93/130 (71.5%).</div>
 
         <div class="bar-row">
           <div class="bar-head"><span class="name">Classic Agentic REPL</span><span class="val">83.2% (94/113) · $0.02/q</span></div>
@@ -418,8 +418,8 @@
     </div>
     <p class="footnote">
       † Purple bars are <strong>published external benchmarks</strong> on different question slices/models, shown for context rather than strict apples-to-apples pairing:
-      PageIndex SDK from the <a href="https://gsantana.dev/en-us/blog/pageindex-vs-vector-rag-benchmark/" target="_blank">Sept 2026 46-q FinanceBench study</a> (GPT-4.1; Mafin 2.5's 98.7% headline drops to 87–92% under independent strict grading by <a href="https://vectogrid.com/financebench/" target="_blank">VectoGrid</a> &amp; <a href="https://github.com/Jivraj-18/benchmark-finance-pageindex" target="_blank">Jivraj-18</a>);
-      ColPali from the <a href="https://www.sota2.com/research/sota/multimodal-document-question-answering-on-mmlongbench-doc" target="_blank">MMLongBench-Doc leaderboard</a> (full 1,062-q set, where the #1 VLM Nemotron 3.5 Super VL scores 66.6% and Human baseline is 65.8%; our 60-q set is evenly split 25% per modality).
+      PageIndex SDK from the <a href="https://gsantana.dev/en-us/blog/pageindex-vs-vector-rag-benchmark/" target="_blank">Sept 2026 46-q FinanceBench study</a> (40/46 on GPT-4.1, which that study reports as not statistically different from its RAG arms; separately, Mafin 2.5's 98.7% headline on the full 150 questions drops to 87–92% under <a href="https://vectogrid.com/financebench/" target="_blank">VectoGrid's</a> strict regrade, and VectoGrid reports 91% for its own system at about 2 cents a question with quote-checked sources);
+      ColPali from the <a href="https://www.sota2.com/research/sota/multimodal-document-question-answering-on-mmlongbench-doc" target="_blank">MMLongBench-Doc leaderboard</a> (full 1,062-q set, where the best listed system scores 57.3% and the human baseline is 65.8%; our 60-q set is evenly split 25% per modality, so its scores are not comparable to leaderboard scores).
     </p>
   </section>
 
@@ -435,14 +435,14 @@
         <h4>Vector / Hybrid RAG + Reranker <span class="tag mid">Fast &amp; Cheap</span></h4>
         <p><strong>How it works:</strong> Chops your PDFs into 300-word snippets, embeds them as numbers, grabs the top 8–12 chunks that "sound similar" to the question, and asks an LLM to answer in one shot.</p>
         <p><strong>Where it fails:</strong> Tables get sliced in half, headers get detached from numbers, it cannot sum across 50 invoices, and it has no idea if a clause is genuinely missing from a 100-page contract.</p>
-        <div class="verdict"><strong>vs. RNSR:</strong> RNSR beats RAG by <strong>+18 to +41 points</strong> across every real benchmark we tested, at ~5–7× the query cost.</div>
+        <div class="verdict"><strong>vs. RNSR:</strong> RNSR beats RAG by <strong>+18 to +41 points</strong> across every real benchmark we tested, at ~5–8× the query cost.</div>
       </div>
 
       <div class="card">
         <h4>PageIndex (Tree-Search RAG) <span class="tag mid">Good on Clean Books</span></h4>
         <p><strong>How it works:</strong> Uses an LLM up front to build a hierarchical Table-of-Contents tree of a document, then has an AI agent browse that tree page-by-page like a human flipping through chapters.</p>
-        <p><strong>Where it fails:</strong> Expensive to index and <strong>very expensive to query</strong> (~$0.12–$0.33 per question because each step resends the whole conversation). No SQL tables, no math proof, and brittle on unstructured binders or hundreds of separate invoices.</p>
-        <div class="verdict"><strong>vs. RNSR:</strong> RNSR matches PageIndex's strict FinanceBench accuracy at <strong>~1/3 the query cost</strong>, needs zero LLM indexing, and handles multi-doc SQL + visual charts.</div>
+        <p><strong>Where it fails:</strong> Cheap to index (about $2 for 2,690 pages in the published study) but <strong>expensive to query</strong> (~$0.33 per question on average, because each step resends the tree and every page read so far). No SQL tables, no math proof, and the SDK is built for one document at a time rather than hundreds of separate invoices.</p>
+        <div class="verdict"><strong>vs. RNSR:</strong> Not yet run head-to-head. Published numbers put PageIndex at 87.0% on a 46-question slice at ~$0.33/q (GPT-4.1); RNSR is 82.3% on 113 questions at ~$0.09–0.10/q (Claude Sonnet 5.5), needs no LLM indexing, and adds multi-doc SQL + visual charts.</div>
       </div>
 
       <div class="card">
@@ -509,7 +509,7 @@
             <td><span class="tag mid">Untested at scale</span></td>
             <td><span class="tag bad">Text-only</span></td>
             <td><span class="tag mid">Page refs only</span></td>
-            <td>$0.12 – $0.33</td>
+            <td>~$0.33 (published)</td>
           </tr>
           <tr>
             <td><strong>ColPali / Visual RAG</strong></td>
@@ -553,7 +553,7 @@
             <td><span class="tag good">Exact SQL + Proofs</span></td>
             <td><span class="tag good">Best (77.5%, p=0.004)</span></td>
             <td><span class="tag good">Multimodal + Vision</span></td>
-            <td><span class="tag good">Full Cryptographic / Replayable</span></td>
+            <td><span class="tag good">Hash-anchored / Replayable</span></td>
             <td>$0.07 – $0.10</td>
           </tr>
         </tbody>
@@ -564,14 +564,14 @@
 
   <!-- WHAT MAKES RNSR DIFFERENT + HONEST LIMITS -->
   <section>
-    <h2>4. The Bottom Line: What RNSR Does That Nobody Else Does (and Where It Still Costs More)</h2>
+    <h2>4. The Bottom Line: What RNSR Adds After Retrieval (and Where It Still Costs More)</h2>
     <div class="two-col">
       <div class="box win">
         <h3>RNSR's Real Moat</h3>
         <ul>
           <li><strong>Retrieval isn't the whole problem — verification is.</strong> RAG, PageIndex, and ColPali all stop the moment they hand pages to an LLM. RNSR checks the answer <em>after</em> retrieval: frozen text offsets, table column/unit headers, replayable math &amp; unit-scaling certificates (<code>calculate</code>, <code>aggregate</code>, <code>scale_10</code>), and adversarial claim review.</li>
           <li><strong>Beats RAG by 20–40 points everywhere.</strong> Not a marginal tweak — across financial filings, long legal contracts, and multimodal PDFs, single-shot RAG misses tables, drops multi-page logic, and hallucinates on absent clauses.</li>
-          <li><strong>Now beats a plain coding agent on hard real-world benchmarks.</strong> Legal falsification + strict absence rules beat Classic by <strong>+15 pts on CUAD-long (p = 0.0042)</strong>; multimodal page embeddings (<code>search_pages</code>) + high-DPI <code>view_page</code> beat Classic by <strong>+10 pts on MMLongBench-Doc</strong>.</li>
+          <li><strong>Now beats a plain coding agent on hard real-world benchmarks.</strong> Legal falsification + strict absence rules beat Classic by <strong>+15 pts on CUAD-long (p = 0.0042)</strong>; multimodal page embeddings (<code>search_pages</code>) + high-DPI <code>view_page</code> beat Classic by <strong>+10 pts on MMLongBench-Doc</strong> (p = 0.070, short of significance on 60 questions).</li>
           <li><strong>One unified engine across text, tables, and visuals.</strong> Combines Docling layout/OCR, SQLite typed tables, FTS5, multimodal page vectors, and sandboxed Python in one auditable loop.</li>
         </ul>
       </div>
@@ -579,10 +579,10 @@
       <div class="box warn">
         <h3>Honest Trade-Offs &amp; Remaining Limits</h3>
         <ul>
-          <li><strong>You pay for the rigor.</strong> At $0.07–$0.10/query and 23–38s latency, RNSR is ~2–3× costlier than Classic REPL and ~5–7× costlier than single-shot Vector RAG. If you only need cheap FAQ search across clean blog posts, use Vector RAG.</li>
+          <li><strong>You pay for the rigor.</strong> At $0.07–$0.10/query and 23–38s latency, RNSR is ~2–4× costlier than Classic REPL and ~5–8× costlier than single-shot Vector RAG. If you only need cheap FAQ search across clean blog posts, use Vector RAG.</li>
           <li><strong>Clean single-doc financial lookups don't need full DocDB for accuracy.</strong> On FinanceBench, Classic REPL ties DocDB on raw score at 1/4 the cost — DocDB's edge there is auditability (verified quotes + replayable math), not higher accuracy.</li>
           <li><strong>Dense multi-panel charts still have headroom.</strong> RNSR jumped from 2/15 → 6/15 on MMLongBench-Doc <code>visual</code> (3× improvement), beating Classic (3/15) and RAG (1–3/15), but intricate multi-chart screenshots remain the hardest remaining category.</li>
-          <li><strong>Legal trust tiers need more work.</strong> DocDB's <code>low</code> warning light separates misses cleanly on FinanceBench (p = 0.013) and trends right on MMLongBench-Doc (71% vs. 40%), but is still flat on CUAD-long (p = 0.50).</li>
+          <li><strong>Trust tiers do not yet flag misses reliably.</strong> On the runs charted above, DocDB's <code>low</code> warning light does not separate misses on FinanceBench (signed-off 89/108 vs. <code>low</code> 4/5, p = 1.00; the p = 0.013 separation in the previous run did not replicate), trends right on MMLongBench-Doc (71% vs. 40%, p = 0.31), and points the wrong way on CUAD-long (signed-off 75% vs. <code>low</code> 87%, p = 0.50).</li>
         </ul>
       </div>
     </div>
@@ -604,7 +604,7 @@
           <tr>
             <td>Millions of short docs, cheap chat/FAQ search, rough recall is fine</td>
             <td><strong>Hybrid Vector RAG + Reranker</strong></td>
-            <td>Sub-cent cost ($0.006/q) and 2–3s latency; you don't need SQL proofs or multi-step reasoning.</td>
+            <td>About 1–2 cents a question; 2–9s median latency for BM25 and vector retrieval in our runs (our LLM reranker arm took 58–120s). You don't need SQL proofs or multi-step reasoning.</td>
           </tr>
           <tr>
             <td>One clean, well-structured manual or report, no audit trail needed</td>
@@ -614,7 +614,7 @@
           <tr>
             <td><strong>Due diligence, legal contract review, financial audits, regulatory filings, scanned/mixed PDF binders, or multi-doc aggregations</strong></td>
             <td><strong>RNSR DocDB</strong></td>
-            <td>Highest accuracy on hard legal (+15 pts) and multimodal PDFs (+10 to +27 pts), 100% on 565-doc scanned matters, and the only system that hands an auditor exact source spans, table headers, PNG hashes, and replayable math.</td>
+            <td>Highest accuracy of the arms we ran on hard legal (+15 pts) and multimodal PDFs (+10 to +27 pts), 38/38 on our 565-document matter with 34 scans (Classic: 37/38), and the only arm we tested that hands an auditor exact source spans, table headers, PNG hashes, and replayable math.</td>
           </tr>
         </tbody>
       </table>

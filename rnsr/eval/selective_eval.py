@@ -46,9 +46,9 @@ async def _run_autorater(
     todo = [r for r in rows if r["qid"] not in cached]
     if not todo:
         return cached, 0.0
-    from rnsr.eval.rejudge import _make_judge_client
+    from rnsr.eval.rejudge import resolve_judges
 
-    client, model = _make_judge_client(model_spec)
+    _, client, model = resolve_judges([model_spec])[0]
     sem = asyncio.Semaphore(concurrency)
     spend = 0.0
 

@@ -1,6 +1,12 @@
 # Changelog
 
-## 1.0.0rc1
+## 1.0.0 (2026-12-10)
+
+Promoted `1.0.0rc1` to stable `1.0.0` following completion of full-150
+FinanceBench recovery, cold held-out CUAD-long (100 unseen questions) and
+MMLongBench-Doc (60 unseen questions) evaluations on frozen commit `267bdae`,
+calibrated selective answering (`rnsr/harness/selective.py`), and Paper #3
+(`docs/paper/rnsr-lessons-2026-12.{html,pdf,tex}`).
 
 ### Auditability, reliability, and adaptive routing overhaul (December 2026)
 

@@ -9,6 +9,18 @@ description = "DocDB-RLM: a typed-environment recursive language model system fo
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
 # Upper bounds are deliberate: provider SDKs break across majors (and
 # anthropic across minors), and an unpinned floor means a fresh install of a
 # tagged rnsr release can stop talking to its own providers. Raise these
@@ -61,6 +73,12 @@ dev = [
     "reportlab>=4.0",
 ]
 
+[project.urls]
+Homepage = "https://github.com/theeufj/RNSR"
+Repository = "https://github.com/theeufj/RNSR"
+Issues = "https://github.com/theeufj/RNSR/issues"
+Changelog = "https://github.com/theeufj/RNSR/blob/main/CHANGELOG.md"
+
 [project.scripts]
 rnsr = "rnsr.cli:app"
 
@@ -73,6 +91,7 @@ packages = ["rnsr"]
 [tool.hatch.build.targets.wheel.force-include]
 "rnsr/forms/legal_base.json" = "rnsr/forms/legal_base.json"
 "rnsr/eval/datasets/financebench_overlay.json" = "rnsr/eval/datasets/financebench_overlay.json"
+"rnsr/eval/datasets/financebench_adjudication.json" = "rnsr/eval/datasets/financebench_adjudication.json"
 
 [tool.hatch.build.targets.sdist]
 exclude = [

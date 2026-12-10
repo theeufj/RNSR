@@ -31,6 +31,8 @@ from typing import TYPE_CHECKING, Any, cast
 from rnsr.errors import PermanentProviderError, SandboxError
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from rnsr.db.artifact import CorpusDB
     from rnsr.env.calculations import CalculationRegistry
     from rnsr.env.verify import Verifier
@@ -208,7 +210,7 @@ class SandboxedRepl:
                     if reply.get("kind") == "rpc":
                         rpc_count += 1
                         if (pause_provider_rpc_timeout
-                                and reply.get("op") in {"llm_batch", "annotate", "classify", "semantic_search", "page_vision", "page_vision_batch", "search_pages"}):
+                                and reply.get("op") in {"llm_batch", "annotate", "classify", "semantic_search", "page_vision", "page_vision_batch", "page_vision_region", "page_vision_compare", "search_pages"}):
                             remaining_local_s = deadline - time.monotonic()
                             if remaining_local_s <= 0:
                                 raise TimeoutError
@@ -257,6 +259,10 @@ class SandboxedRepl:
                 body = await self._page_vision(request)
             elif op == "page_vision_batch":
                 body = await self._page_vision_batch(request)
+            elif op == "page_vision_region":
+                body = await self._page_vision_region(request)
+            elif op == "page_vision_compare":
+                body = await self._page_vision_compare(request)
             elif op == "search_pages":
                 body = await self._search_pages(request)
             else:
@@ -396,6 +402,262 @@ class SandboxedRepl:
 
         results = await asyncio.gather(*(one(p) for p in pages))
         return {"result": list(results)}
+
+    def _lookup_figure_bbox(self, doc_id: str, page: int, fig_idx: int) -> tuple[float, float, float, float]:
+        assert self._corpus is not None
+        has_figs = bool(self._corpus.conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='figures'"
+        ).fetchone())
+        if not has_figs:
+            raise ValueError("this corpus has no extracted figures table; pass bbox=(x0,y0,x1,y1) instead")
+        row = self._corpus.conn.execute(
+            "SELECT x0, y0, x1, y1 FROM figures WHERE doc_id = ? AND page = ? AND fig_idx = ?",
+            (doc_id, page, fig_idx),
+        ).fetchone()
+        if row is None:
+            raise KeyError(f"no figure fig_idx={fig_idx} on {doc_id!r} page {page}")
+        return (float(row[0]), float(row[1]), float(row[2]), float(row[3]))
+
+    def _lookup_doc_source(self, doc_id: str, page: int) -> Path:
+        assert self._corpus is not None
+        from pathlib import Path
+
+        row = self._corpus.conn.execute(
+            "SELECT source_path, n_pages FROM documents WHERE doc_id = ?", (doc_id,)
+        ).fetchone()
+        if row is None:
+            raise KeyError(f"unknown doc_id: {doc_id!r}")
+        source_path_str, n_pages = row[0], int(row[1] or 0)
+        if n_pages and page > n_pages:
+            raise ValueError(f"page {page} exceeds document page count ({n_pages})")
+        src = Path(source_path_str)
+        if not src.exists():
+            raise FileNotFoundError(f"source file for {doc_id!r} is unavailable on disk")
+        return src
+
+    @staticmethod
+    def _render_crop_png(
+        src: Path,
+        page: int,
+        *,
+        dpi: int,
+        bbox: tuple[float, float, float, float] | None = None,
+        pad: float = 0.03,
+        grid: bool = False,
+    ) -> bytes:
+        import io
+
+        ext = src.suffix.lower()
+        if ext in (".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff", ".bmp"):
+            from PIL import Image
+
+            pil = Image.open(src).convert("RGB")
+        else:
+            import pypdfium2 as pdfium
+
+            with _PDFIUM_LOCK:
+                pdf = pdfium.PdfDocument(str(src))
+                try:
+                    if page > len(pdf):
+                        raise ValueError(f"page {page} exceeds PDF page count ({len(pdf)})")
+                    pil = pdf[page - 1].render(scale=dpi / 72.0).to_pil().convert("RGB")
+                finally:
+                    pdf.close()
+
+        if bbox is not None:
+            x0, y0, x1, y1 = bbox
+            w, h = pil.size
+            px0 = max(0, int(round(max(0.0, x0 - pad) * w)))
+            py0 = max(0, int(round(max(0.0, y0 - pad) * h)))
+            px1 = min(w, int(round(min(1.0, x1 + pad) * w)))
+            py1 = min(h, int(round(min(1.0, y1 + pad) * h)))
+            if px1 - px0 < 16 or py1 - py0 < 16:
+                raise ValueError("requested crop region is too small")
+            pil = pil.crop((px0, py0, px1, py1))
+
+        if grid:
+            from PIL import ImageDraw
+
+            overlay = pil.convert("RGBA")
+            draw = ImageDraw.Draw(overlay)
+            gw, gh = overlay.size
+            for step in range(1, 10):
+                gx = int(round(gw * step / 10))
+                gy = int(round(gh * step / 10))
+                draw.line([(gx, 0), (gx, gh)], fill=(30, 144, 255, 75), width=1)
+                draw.line([(0, gy), (gw, gy)], fill=(30, 144, 255, 75), width=1)
+            pil = overlay.convert("RGB")
+
+        buf = io.BytesIO()
+        pil.save(buf, format="PNG")
+        return buf.getvalue()
+
+    async def _page_vision_region(self, request: dict) -> dict:
+        """High-DPI cropped region inspection (from normalized bbox or figures fig_idx)."""
+        if self._corpus is None:
+            raise ValueError("view_region requires a docdb session")
+        vision_handler = self.rpc_handlers.get("vision")
+        if vision_handler is None:
+            raise RuntimeError("no vision handler configured for view_region")
+        doc_id = request.get("doc_id")
+        page = request.get("page")
+        prompt = request.get("prompt")
+        bbox = request.get("bbox")
+        fig_idx = request.get("fig_idx")
+        detail = request.get("detail") or "high"
+        dpi = 300 if request.get("dpi") is None else request.get("dpi")
+        grid = bool(request.get("grid", False))
+        pad_raw = request.get("pad")
+        pad = 0.03 if pad_raw is None else float(pad_raw)
+        if not isinstance(doc_id, str) or not doc_id:
+            raise ValueError("view_region requires a doc_id string")
+        if isinstance(page, bool) or not isinstance(page, int) or page < 1:
+            raise ValueError("view_region requires a positive 1-indexed page integer")
+        if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 2000:
+            raise ValueError("view_region requires a non-empty prompt (<= 2000 chars)")
+        if detail not in ("auto", "fast", "high"):
+            raise ValueError("view_region detail must be 'auto', 'fast', or 'high'")
+        if isinstance(dpi, bool) or not isinstance(dpi, int) or not 100 <= dpi <= 360:
+            raise ValueError("view_region dpi must be an integer between 100 and 360")
+        if not 0.0 <= pad <= 0.15:
+            raise ValueError("view_region pad must be between 0.0 and 0.15")
+        if len(self._page_views) >= 64:
+            raise ValueError("view_page session limit (64 page renders) reached")
+
+        norm_bbox: tuple[float, float, float, float]
+        if fig_idx is not None:
+            if isinstance(fig_idx, bool) or not isinstance(fig_idx, int) or fig_idx < 1:
+                raise ValueError("view_region fig_idx must be a positive integer")
+            norm_bbox = self._lookup_figure_bbox(doc_id, page, fig_idx)
+        elif bbox is not None:
+            if (not isinstance(bbox, (list, tuple)) or len(bbox) != 4
+                    or any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in bbox)):
+                raise ValueError("view_region bbox must be a 4-tuple (x0, y0, x1, y1) in [0, 1]")
+            x0, y0, x1, y1 = (float(v) for v in bbox)
+            if not (0.0 <= x0 < x1 <= 1.0 and 0.0 <= y0 < y1 <= 1.0):
+                raise ValueError("view_region bbox coordinates must satisfy 0 <= x0 < x1 <= 1 and 0 <= y0 < y1 <= 1")
+            norm_bbox = (x0, y0, x1, y1)
+        else:
+            raise ValueError("view_region requires either bbox=(x0,y0,x1,y1) or fig_idx=N")
+
+        import base64
+        import hashlib
+
+        src = self._lookup_doc_source(doc_id, page)
+        png_bytes = await asyncio.to_thread(
+            self._render_crop_png, src, page, dpi=dpi, bbox=norm_bbox, pad=pad, grid=grid
+        )
+        png_sha256 = hashlib.sha256(png_bytes).hexdigest()
+        b64 = base64.b64encode(png_bytes).decode("ascii")
+        resp = await vision_handler({
+            "op": "vision",
+            "doc_id": doc_id,
+            "page": page,
+            "detail": detail,
+            "png_sha256": png_sha256,
+            "prompt": prompt.strip(),
+            "image_png_b64": b64,
+        })
+        view_id = f"view_{len(self._page_views) + 1}"
+        record = {
+            "id": view_id,
+            "doc_id": doc_id,
+            "page": page,
+            "bbox": list(norm_bbox),
+            "fig_idx": fig_idx,
+            "dpi": dpi,
+            "grid": grid,
+            "detail": detail,
+            "png_sha256": png_sha256,
+            "prompt": prompt.strip(),
+            "observation": str(resp.get("observation") or ""),
+            "model": str(resp.get("model") or ""),
+        }
+        self._page_views[view_id] = record
+        return {"result": dict(record)}
+
+    async def _page_vision_compare(self, request: dict) -> dict:
+        """Multi-image side-by-side vision over 2-6 pages or cropped regions."""
+        if self._corpus is None:
+            raise ValueError("compare_pages requires a docdb session")
+        vision_many_handler = self.rpc_handlers.get("vision_many")
+        if vision_many_handler is None:
+            raise RuntimeError("no vision_many handler configured for compare_pages")
+        items = request.get("items")
+        prompt = request.get("prompt")
+        detail = request.get("detail") or "high"
+        dpi = 180 if request.get("dpi") is None else request.get("dpi")
+        if not isinstance(items, list) or not 2 <= len(items) <= 6:
+            raise ValueError("compare_pages requires 2-6 items")
+        if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 2000:
+            raise ValueError("compare_pages requires a non-empty prompt (<= 2000 chars)")
+        if detail not in ("auto", "fast", "high"):
+            raise ValueError("compare_pages detail must be 'auto', 'fast', or 'high'")
+        if isinstance(dpi, bool) or not isinstance(dpi, int) or not 72 <= dpi <= 300:
+            raise ValueError("compare_pages dpi must be an integer between 72 and 300")
+        if len(self._page_views) >= 64:
+            raise ValueError("view_page session limit (64 page renders) reached")
+
+        import base64
+        import hashlib
+
+        specs: list[tuple[str, int, tuple[float, float, float, float] | None, str]] = []
+        for idx, raw in enumerate(items, 1):
+            if isinstance(raw, (list, tuple)) and len(raw) == 2:
+                did, pg, bbox, fig_idx = raw[0], raw[1], None, None
+            elif isinstance(raw, dict):
+                did, pg = raw.get("doc_id"), raw.get("page")
+                bbox, fig_idx = raw.get("bbox"), raw.get("fig_idx")
+            else:
+                raise ValueError("each compare_pages item must be (doc_id, page) or {doc_id, page[, bbox|fig_idx]}")
+            if not isinstance(did, str) or not did or isinstance(pg, bool) or not isinstance(pg, int) or pg < 1:
+                raise ValueError("invalid doc_id or page in compare_pages item")
+            norm_bbox = None
+            if fig_idx is not None:
+                norm_bbox = self._lookup_figure_bbox(did, pg, int(fig_idx))
+            elif bbox is not None:
+                x0, y0, x1, y1 = (float(v) for v in bbox)
+                if not (0.0 <= x0 < x1 <= 1.0 and 0.0 <= y0 < y1 <= 1.0):
+                    raise ValueError("invalid bbox in compare_pages item")
+                norm_bbox = (x0, y0, x1, y1)
+            label = f"[Image {idx}: doc={did}, page={pg}" + (f", fig={fig_idx}]" if fig_idx else "]")
+            specs.append((did, pg, norm_bbox, label))
+
+        pngs = []
+        digests = []
+        for did, pg, norm_bbox, _label in specs:
+            src = self._lookup_doc_source(did, pg)
+            png = await asyncio.to_thread(
+                self._render_crop_png, src, pg, dpi=dpi, bbox=norm_bbox, pad=0.03, grid=False
+            )
+            pngs.append(png)
+            digests.append(hashlib.sha256(png).hexdigest())
+
+        combined_sha = hashlib.sha256(":".join(digests).encode()).hexdigest()
+        labels = [s[3] for s in specs]
+        resp = await vision_many_handler({
+            "op": "vision_many",
+            "detail": detail,
+            "labels": labels,
+            "png_sha256": combined_sha,
+            "prompt": prompt.strip(),
+            "images_png_b64": [base64.b64encode(p).decode("ascii") for p in pngs],
+        })
+        view_id = f"view_{len(self._page_views) + 1}"
+        record = {
+            "id": view_id,
+            "doc_id": specs[0][0],
+            "page": specs[0][1],
+            "pages": [{"doc_id": s[0], "page": s[1]} for s in specs],
+            "dpi": dpi,
+            "detail": detail,
+            "png_sha256": combined_sha,
+            "prompt": prompt.strip(),
+            "observation": str(resp.get("observation") or ""),
+            "model": str(resp.get("model") or ""),
+        }
+        self._page_views[view_id] = record
+        return {"result": dict(record)}
 
     async def _search_pages(self, request: dict) -> dict:
         """Multimodal visual page retrieval backed by ``<corpus>.vec.db``."""

@@ -86,3 +86,22 @@ class OpenAIClient:
             resp.choices[0].message.content or "", model,
             _openai_usage(model, resp.usage),
         )
+
+    async def vision_many(self, prompt, images_png, *, model, labels=None, max_tokens=4096):
+        content: list[dict] = []
+        for idx, img in enumerate(images_png):
+            if labels and idx < len(labels) and labels[idx]:
+                content.append({"type": "text", "text": str(labels[idx])})
+            b64 = base64.b64encode(img).decode()
+            content.append({"type": "image_url",
+                            "image_url": {"url": f"data:image/png;base64,{b64}"}})
+        content.append({"type": "text", "text": prompt})
+        resp = await self._client.chat.completions.create(
+            model=model,
+            max_completion_tokens=max_tokens,
+            messages=[{"role": "user", "content": content}],
+        )
+        return LLMResponse(
+            resp.choices[0].message.content or "", model,
+            _openai_usage(model, resp.usage),
+        )

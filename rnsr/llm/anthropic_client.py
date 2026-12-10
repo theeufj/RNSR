@@ -128,3 +128,22 @@ class AnthropicClient:
         )
         text = "".join(b.text for b in msg.content if b.type == "text")
         return LLMResponse(text, model, _usage(model, msg.usage))
+
+    async def vision_many(self, prompt, images_png, *, model, labels=None, max_tokens=4096):
+        content: list[dict] = []
+        for idx, img in enumerate(images_png):
+            if labels and idx < len(labels) and labels[idx]:
+                content.append({"type": "text", "text": str(labels[idx])})
+            content.append({"type": "image", "source": {
+                "type": "base64", "media_type": "image/png",
+                "data": base64.b64encode(img).decode(),
+            }})
+        content.append({"type": "text", "text": prompt})
+        msg = await self._client.messages.create(
+            model=model,
+            max_tokens=max_tokens,
+            **_sampling_kwargs(model, 0.0),
+            messages=[{"role": "user", "content": content}],
+        )
+        text = "".join(b.text for b in msg.content if b.type == "text")
+        return LLMResponse(text, model, _usage(model, msg.usage))

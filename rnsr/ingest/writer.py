@@ -81,6 +81,25 @@ def write_document(conn, source, parsed, config, *, prose_checker=None,
             "INSERT INTO chunks (doc_id,page,char_start,char_end,heading_path,text) "
             "VALUES (?,?,?,?,?,?)", [(parsed.doc_id, c.page, c.char_start, c.char_end,
                                      c.heading_path, c.text) for c in chunks])
+        if getattr(parsed, "figures", None):
+            schema.ensure_figures_table(conn)
+            by_page: dict[int, list] = {}
+            for fig in parsed.figures:
+                by_page.setdefault(fig.page, []).append(fig)
+            fig_rows = []
+            for pg, flist in sorted(by_page.items()):
+                flist.sort(key=lambda f: (round(f.bbox[1], 2), round(f.bbox[0], 2)))
+                for idx, fig in enumerate(flist, 1):
+                    fig_rows.append((
+                        parsed.doc_id, pg, idx,
+                        fig.bbox[0], fig.bbox[1], fig.bbox[2], fig.bbox[3],
+                        fig.area_frac, fig.caption,
+                    ))
+            conn.executemany(
+                "INSERT INTO figures (doc_id,page,fig_idx,x0,y0,x1,y1,area_frac,caption) "
+                "VALUES (?,?,?,?,?,?,?,?,?)",
+                fig_rows,
+            )
         reports = []
         for seq, raw in enumerate(merge_multipage(parsed.tables), 1):
             if select_table is not None:

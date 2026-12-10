@@ -174,6 +174,17 @@
   - Updated `vector-rag` (`rnsr/eval/baselines/rag.py`) to open `corpus.db`
     read-only and persist embeddings in the `<corpus>.vec.db` WAL sidecar
     under a per-corpus lock.
+- Multi-panel visual upgrade (`figures` table, `view_region`, `compare_pages`):
+  - Docling ingestion (`rnsr/ingest/parse.py`, `writer.py`, `db/schema.py`,
+    `db/artifact.py`) now persists detected `PictureItem` bounding boxes into
+    the SQLite `figures` table (normalized top-left `[0..1]`, automatically
+    filtering repeated header/footer logos) and exposes per-page counts in
+    `manifest['figures']`, `SourceContext['page_figures']`, and `claim_review`.
+  - Added `view_region(doc_id, page, bbox=..., fig_idx=..., dpi=300, grid=True)`
+    for high-DPI zoomed crops with optional 10×10 axis guide lines, and
+    `compare_pages(items, prompt)` backed by native multi-image `vision_many`
+    across Anthropic, Gemini, and OpenAI clients for direct side-by-side logo,
+    color, and multi-panel comparison.
 
 ### Prior October 2026 changes (included in 1.0.0rc1)
 

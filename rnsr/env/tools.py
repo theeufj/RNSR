@@ -356,6 +356,42 @@ def build_namespace(corpus_db: str, child, init_msg: dict) -> dict:
         return child.rpc({'op': 'search_pages', 'query': query,
                           'doc_id': doc_id, 'k': k})['result']
 
+    def view_region(
+        doc_id,
+        page,
+        bbox=None,
+        prompt="Read every label, title, caption, axis tick, legend entry, and number in this cropped figure in full detail.",
+        *,
+        fig_idx=None,
+        dpi=300,
+        grid=False,
+        detail="high",
+        pad=0.03,
+    ):
+        """Render a high-DPI crop of one chart/figure/panel on ``page`` (by normalized
+        ``bbox=(x0, y0, x1, y1)`` in [0, 1] or ``fig_idx=N`` from the ``figures`` table).
+
+        Set ``grid=True`` on dense bar/line charts to overlay subtle coordinate guide
+        lines for tracing data points straight to axis ticks. Returns a parent ``view_N``
+        handle usable in ``FINAL(answer, views=[v['id']])``.
+        """
+        return child.rpc({'op': 'page_vision_region', 'doc_id': doc_id, 'page': page,
+                          'bbox': list(bbox) if bbox is not None else None,
+                          'fig_idx': fig_idx, 'prompt': prompt, 'dpi': dpi,
+                          'grid': grid, 'detail': detail, 'pad': pad})['result']
+
+    def compare_pages(items, prompt, *, dpi=180, detail="high"):
+        """Inspect 2-6 pages or figure crops side-by-side in ONE multi-image vision call.
+
+        Each item is ``(doc_id, page)`` or ``{'doc_id': ..., 'page': ..., 'fig_idx': N}``
+        (or ``'bbox': (x0,y0,x1,y1)``). Ideal for comparing logos, colors, or charts
+        across slides/pages directly without relying on text summaries. Returns a
+        parent ``view_N`` handle usable in ``FINAL(answer, views=[v['id']])``.
+        """
+        norm = [list(x) if isinstance(x, tuple) else x for x in items]
+        return child.rpc({'op': 'page_vision_compare', 'items': norm,
+                          'prompt': prompt, 'dpi': dpi, 'detail': detail})['result']
+
     def table_groups(min_overlap: float = 0.75) -> list[dict]:
         """Cluster extracted tables by normalized non-annotation header similarity.
 
@@ -473,6 +509,8 @@ def build_namespace(corpus_db: str, child, init_msg: dict) -> dict:
         "scale_10": scale_10,
         "view_page": view_page,
         "view_pages": view_pages,
+        "view_region": view_region,
+        "compare_pages": compare_pages,
         "search_pages": search_pages,
         "aggregate": aggregate,
         "calculate_financial": calculate_financial,

@@ -84,7 +84,11 @@ that task's relevant source scope or an explicit negative provision.
 Parent page_vision evidence items contain parent-rendered page-image
 observations anchored by doc_id, page, and png_sha256: treat them as valid
 evidence for charts, figures, diagrams, logos, colors, page layout, and visual
-tables. When a filing covers a 12-month fiscal period ending in or adjacent to
+tables. Conversely, if a question asks about visual/slide content (logos,
+pop-ups, screenshots, charts, diagrams, colors, or figure counts) and the
+supplied evidence contains ONLY text quotes from a page with page_figures > 0
+(and NO page_vision item), mark it insufficient so the model inspects the
+embedded figure(s) via view_region / view_page / compare_pages before answering. When a filing covers a 12-month fiscal period ending in or adjacent to
 (±1 year) the requested calendar year under a shifted fiscal label (e.g. fiscal
 2022 ended Jan 2023 when asked for FY2023), accept an answer that reports that
 period's value AND explicitly states the filing's exact label/end date; NEVER
@@ -254,6 +258,9 @@ def _evidence(report: object, field_id: str) -> tuple[list[dict], bool]:
             table_header = context.get("table_header")
             if isinstance(table_header, str) and table_header.strip():
                 base["table_header"] = table_header[:600]
+            page_figures = context.get("page_figures")
+            if isinstance(page_figures, int) and page_figures > 0:
+                base["page_figures"] = page_figures
             # Segments retain the whole verified span's coordinates, not
             # invented offsets into whitespace-normalized quotation text.
             segments = [text[i:i + MAX_QUOTE_CHARS] for i in range(0, len(text), MAX_QUOTE_CHARS)] or [""]

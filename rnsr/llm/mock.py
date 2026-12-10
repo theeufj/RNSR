@@ -83,3 +83,8 @@ class MockLLM:
         self.calls.append({"kind": "vision", "prompt": prompt, "bytes": len(image_png),
                            "model": model})
         return LLMResponse(self._resolve(prompt), model, self.usage_per_call)
+
+    async def vision_many(self, prompt, images_png, *, model="mock-vision", labels=None, max_tokens=4096):
+        self.calls.append({"kind": "vision_many", "prompt": prompt, "n_images": len(images_png),
+                           "labels": list(labels or []), "model": model})
+        return LLMResponse(self._resolve(prompt), model, self.usage_per_call)

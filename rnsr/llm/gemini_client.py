@@ -111,3 +111,21 @@ class GeminiClient:
         i, o, cached = _usage_tokens(resp)
         return LLMResponse(resp.text or "", model,
                            make_usage(model, i, o, cache_read_tokens=cached))
+
+    async def vision_many(self, prompt, images_png, *, model, labels=None, max_tokens=4096):
+        from google.genai import types
+
+        parts: list = []
+        for idx, img in enumerate(images_png):
+            if labels and idx < len(labels) and labels[idx]:
+                parts.append(str(labels[idx]))
+            parts.append(types.Part.from_bytes(data=img, mime_type="image/png"))
+        parts.append(prompt)
+        resp = await self._client.aio.models.generate_content(
+            model=model,
+            contents=parts,
+            config=types.GenerateContentConfig(max_output_tokens=max_tokens),
+        )
+        i, o, cached = _usage_tokens(resp)
+        return LLMResponse(resp.text or "", model,
+                           make_usage(model, i, o, cache_read_tokens=cached))

@@ -19,7 +19,7 @@ import re
 from pathlib import Path
 
 from rnsr.ingest.coerce import coerce_column, is_null_cell
-from rnsr.ingest.model import BBox, Element, ParsedDocument, RawTable
+from rnsr.ingest.model import BBox, Element, ParsedDocument, RawFigure, RawTable
 
 PARSER_NAME = "docling"
 _LOG = logging.getLogger(__name__)
@@ -216,6 +216,7 @@ def parse_pdf(path: str | Path, doc_id: str | None = None, *, ocr: bool = False)
     from docling.document_converter import DocumentConverter, PdfFormatOption
     from docling_core.types.doc import (
         ListItem,
+        PictureItem,
         SectionHeaderItem,
         TableItem,
         TextItem,
@@ -240,6 +241,7 @@ def parse_pdf(path: str | Path, doc_id: str | None = None, *, ocr: bool = False)
         parser=PARSER_NAME,
     )
 
+    raw_figures: list[RawFigure] = []
     for item, _level in doc.iterate_items():
         page, bbox = _prov(item)
         if isinstance(item, TableItem):
@@ -258,6 +260,28 @@ def parse_pdf(path: str | Path, doc_id: str | None = None, *, ocr: bool = False)
             parsed.elements.append(
                 Element("table", render_table_text(source_header, rows), page, bbox)
             )
+        elif isinstance(item, PictureItem) and getattr(item, "prov", None):
+            pr = item.prov[0]
+            pg = doc.pages.get(pr.page_no)
+            pw = float(getattr(getattr(pg, "size", None), "width", 0) or 0)
+            ph = float(getattr(getattr(pg, "size", None), "height", 0) or 0)
+            if pr.bbox is not None and pw > 0 and ph > 0:
+                tl = pr.bbox.to_top_left_origin(ph)
+                nx0 = max(0.0, min(1.0, float(tl.l) / pw))
+                ny0 = max(0.0, min(1.0, float(tl.t) / ph))
+                nx1 = max(0.0, min(1.0, float(tl.r) / pw))
+                ny1 = max(0.0, min(1.0, float(tl.b) / ph))
+                area = max(0.0, (nx1 - nx0) * (ny1 - ny0))
+                if area >= 0.008 and nx1 > nx0 and ny1 > ny0:
+                    cap = None
+                    with contextlib.suppress(Exception):
+                        cap = item.caption_text(doc) or None
+                    raw_figures.append(RawFigure(
+                        page=int(pr.page_no),
+                        bbox=(round(nx0, 4), round(ny0, 4), round(nx1, 4), round(ny1, 4)),
+                        area_frac=round(area, 4),
+                        caption=cap.strip()[:300] if isinstance(cap, str) and cap.strip() else None,
+                    ))
         elif isinstance(item, TitleItem):
             parsed.elements.append(Element("heading", item.text, page, bbox, heading_level=1))
         elif isinstance(item, SectionHeaderItem):
@@ -268,6 +292,22 @@ def parse_pdf(path: str | Path, doc_id: str | None = None, *, ocr: bool = False)
         elif isinstance(item, TextItem):
             if item.text and item.text.strip():
                 parsed.elements.append(Element("text", item.text, page, bbox))
+
+    # Drop repeated small header/footer logos (same quantized bbox on >=3 pages).
+    if raw_figures:
+        logo_pages: dict[tuple[float, float, float, float], set[int]] = {}
+        for fig in raw_figures:
+            key = (round(fig.bbox[0], 2), round(fig.bbox[1], 2),
+                   round(fig.bbox[2], 2), round(fig.bbox[3], 2))
+            logo_pages.setdefault(key, set()).add(fig.page)
+        parsed.figures = [
+            fig for fig in raw_figures
+            if not (
+                fig.area_frac < 0.04
+                and len(logo_pages[(round(fig.bbox[0], 2), round(fig.bbox[1], 2),
+                                    round(fig.bbox[2], 2), round(fig.bbox[3], 2))]) >= 3
+            )
+        ]
 
     _resolve_sparse_pdf_pages(parsed, path)
     return parsed

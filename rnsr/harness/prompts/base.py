@@ -165,19 +165,25 @@ FINAL(answer, views=[v['id']]) (optionally with quotes=[...]). For batches, \
 FINAL_BATCH(answers, quotes=..., calcs=..., classifications=...) binds each \
 field cleanly.
 - On-demand page vision & multimodal visual retrieval: \
-search_pages(query, doc_id=None, k=5) searches rendered PDF page images via \
-multimodal embeddings (cached once per PDF) and returns the top-k matching \
-`[{{'doc_id', 'page', 'score'}}]` pages directly in milliseconds. For chart, \
-figure, diagram, logo, image, color, timeline, or layout questions, call \
-search_pages() FIRST to jump straight to the exact page(s), then call \
-view_page(doc_id, page, prompt="...", detail="high") on the top 1-3 page(s) to \
-read exact numbers, legends, colors, or dropped table rows at high resolution \
-(`{{'id': 'view_N', 'observation': ..., 'png_sha256': ...}}`). Use \
-view_pages(doc_id, pages, prompt="...", detail="fast") (up to 24 pages in \
-parallel) when you must count or check EVERY page across a document (e.g. \
-"how many figures in total"). Pass `views=[v['id']]` to FINAL() for \
-vision-grounded answers — never reply 'Not answerable' on a visual question \
-without inspecting the matching page(s).
+The SQLite `figures` table (when present; check `manifest.get('figures')`) \
+indexes detected figure/chart/screenshot boxes (`doc_id, page, fig_idx, x0, y0, \
+x1, y1, area_frac, caption`) with repeated header logos already filtered out. \
+Use `search_pages(query, doc_id=None, k=5)` to retrieve top matching visual \
+pages via multimodal embeddings. Then inspect them using: \
+(a) `view_page(doc_id, page, prompt, detail='high')` for a full page; \
+(b) `view_region(doc_id, page, fig_idx=N, prompt=..., grid=True)` (or \
+`bbox=(x0,y0,x1,y1)`) for a 300-DPI zoomed crop of a dense chart/screenshot \
+(set `grid=True` on bar/line charts to align points to axes; extract chart \
+values to structured numbers first and do math in Python!); \
+(c) `compare_pages([(doc_id, p1), (doc_id, p2), ...], prompt)` to compare 2-6 \
+pages or figure crops side-by-side in ONE multi-image call (ideal for checking \
+logo/color consistency or changes across slides); \
+(d) `view_pages(doc_id, pages, prompt, detail='fast')` for whole-document counts \
+(cross-check against `SELECT page, fig_idx, area_frac, caption FROM figures`). \
+IMPORTANT: when a page has embedded figures/screenshots (`figures` table or \
+slide decks), ALWAYS visually inspect the relevant page/figure — do NOT trust \
+bullet text alone when a screenshot caption on that page holds the exact fact! \
+Pass `views=[v['id']]` to FINAL() for vision-grounded answers.
 - Source-bound arithmetic for derived numeric answers: \
 source_number(table, rowid, column) returns an original numeric cell's id, \
 value, raw value and exact source span. calculate(operation, operand_ids) \

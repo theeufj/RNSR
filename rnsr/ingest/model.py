@@ -55,6 +55,17 @@ class RawTable:
 
 
 @dataclass
+class RawFigure:
+    """An embedded figure/chart/screenshot detected on a page (normalized top-left [0..1] bbox)."""
+
+    page: int                      # 1-based
+    bbox: BBox                     # (x0, y0, x1, y1) normalized to [0, 1] top-left origin
+    area_frac: float               # (x1 - x0) * (y1 - y0)
+    caption: str | None = None
+    kind: str = "picture"
+
+
+@dataclass
 class ParsedDocument:
     """Normalized parser output for one source document."""
 
@@ -65,6 +76,7 @@ class ParsedDocument:
     parser: str
     elements: list[Element] = field(default_factory=list)
     tables: list[RawTable] = field(default_factory=list)
+    figures: list[RawFigure] = field(default_factory=list)
     scanned_pages: list[int] = field(default_factory=list)  # no text layer; VLM candidates
     title: str | None = None
     doc_date: str | None = None

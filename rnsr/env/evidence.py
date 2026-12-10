@@ -235,6 +235,19 @@ class SourceContext:
             result['page_headings'] = page_headings
         if table_header:
             result['table_header'] = table_header
+        try:
+            has_figs = bool(self.conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='figures'"
+            ).fetchone())
+            if has_figs:
+                n_figs = int(self.conn.execute(
+                    "SELECT COUNT(*) FROM figures WHERE doc_id=? AND page=?",
+                    (doc_id, actual_page),
+                ).fetchone()[0] or 0)
+                if n_figs > 0:
+                    result['page_figures'] = n_figs
+        except sqlite3.Error:
+            pass
         return result
 
     def _table_header(self, doc_id: str, page: int, page_start: int, page_end: int,

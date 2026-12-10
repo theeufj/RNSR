@@ -343,6 +343,35 @@ class RootRunner:
                              cost_usd=round(resp.usage.cost_usd, 6))
             return {"observation": resp.text, "model": resp.model}
 
+        async def vision_many(request: dict) -> dict:
+            detail = str(request.get("detail") or "high")
+            if detail == "high":
+                client, model = self.root_client, self.root_model
+            else:
+                client = self.vision_client or self.sub_client
+                model = self.vision_model or self.sub_model
+            if client is None or not model or not hasattr(client, "vision_many"):
+                raise RuntimeError("configured vision client does not support multi-image vision")
+            import base64
+
+            prompt = str(request["prompt"])
+            images_png = [base64.b64decode(b) for b in request["images_png_b64"]]
+            labels = list(request.get("labels") or [])
+            ledger.reserve_sub_call()
+            resp = await client.vision_many(prompt, images_png, model=model,
+                                            labels=labels, max_tokens=2048)
+            ledger.add_usage(resp.usage)
+            trajectory.event("page_vision_compare",
+                             n_images=len(images_png),
+                             labels=labels,
+                             detail=detail,
+                             png_sha256=request.get("png_sha256"),
+                             model=resp.model,
+                             input_tokens=resp.usage.input_tokens,
+                             output_tokens=resp.usage.output_tokens,
+                             cost_usd=round(resp.usage.cost_usd, 6))
+            return {"observation": resp.text, "model": resp.model}
+
         async def embed_images(request: dict) -> dict:
             if self.embed_client is None or not hasattr(self.embed_client, "embed_images"):
                 raise RuntimeError("configured embed client does not support multimodal image embeddings")
@@ -363,7 +392,7 @@ class RootRunner:
             return {"vectors": vectors}
 
         return {"llm_batch": llm_batch, "log": log_event, "embed": embed,
-                "embed_images": embed_images, "vision": vision}
+                "embed_images": embed_images, "vision": vision, "vision_many": vision_many}
 
     def _apply_loop_controls(self, cell, observation: str, state: LoopState,
                              ledger: BudgetLedger, trajectory: TrajectoryWriter) -> str:

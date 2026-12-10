@@ -111,6 +111,18 @@ class CorpusDB:
             entry.pop("schema_json", None)
             entry.pop("checks_json", None)
             out["tables"].append(entry)
+        has_figs = bool(self.conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='figures'"
+        ).fetchone())
+        if has_figs:
+            fig_pages = [
+                {"doc_id": r[0], "page": int(r[1]), "count": int(r[2])}
+                for r in self.conn.execute(
+                    "SELECT doc_id, page, COUNT(*) FROM figures GROUP BY doc_id, page ORDER BY doc_id, page"
+                )
+            ]
+            if fig_pages:
+                out["figures"] = {"total": sum(p["count"] for p in fig_pages), "pages": fig_pages}
         return out
 
     # --- documents / text ---------------------------------------------------

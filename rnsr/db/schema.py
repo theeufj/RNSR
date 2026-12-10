@@ -167,12 +167,36 @@ CELLS_DDL = (
 DEFAULT_MMAP_BYTES = 256 << 20
 
 
+FIGURES_DDL = (
+    """
+    CREATE TABLE IF NOT EXISTS figures (
+        fig_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        doc_id TEXT NOT NULL REFERENCES documents(doc_id),
+        page INTEGER NOT NULL,
+        fig_idx INTEGER NOT NULL,
+        x0 REAL NOT NULL,
+        y0 REAL NOT NULL,
+        x1 REAL NOT NULL,
+        y1 REAL NOT NULL,
+        area_frac REAL NOT NULL,
+        caption TEXT
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS figures_doc_page ON figures(doc_id, page)",
+)
+
+
 def ensure_cells_table(conn: sqlite3.Connection) -> None:
     conn.execute(CELLS_DDL[0])
     cols = {r[1] for r in conn.execute("PRAGMA table_info(cells)")}
     if "row_kind" not in cols:
         conn.execute("ALTER TABLE cells ADD COLUMN row_kind TEXT NOT NULL DEFAULT 'data'")
     for stmt in CELLS_DDL[1:]:
+        conn.execute(stmt)
+
+
+def ensure_figures_table(conn: sqlite3.Connection) -> None:
+    for stmt in FIGURES_DDL:
         conn.execute(stmt)
 
 
@@ -218,6 +242,7 @@ def create_corpus_db(conn: sqlite3.Connection) -> None:
     conn.execute("PRAGMA journal_mode=WAL")
     conn.executescript(CORE_DDL)
     ensure_cells_table(conn)
+    ensure_figures_table(conn)
     conn.execute(f"PRAGMA user_version = {ARTIFACT_FORMAT_VERSION}")
     conn.execute(
         "INSERT INTO manifest (key, value) VALUES (?, ?)",

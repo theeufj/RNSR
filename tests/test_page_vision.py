@@ -139,3 +139,104 @@ async def test_concurrent_view_pages_across_two_sessions_is_pdfium_safe(pdf_corp
     await asyncio.gather(worker(), worker())
 
 
+async def test_figures_table_view_region_and_compare_pages(tmp_path):
+    import sqlite3
+
+    from PIL import Image
+    from reportlab.lib.pagesizes import LETTER
+    from reportlab.lib.styles import getSampleStyleSheet
+    from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate
+
+    from rnsr.db.artifact import CorpusDB
+    from rnsr.env.evidence import SourceContext
+    from rnsr.ingest.model import RawFigure
+
+    pdf_path = tmp_path / "slides.pdf"
+    styles = getSampleStyleSheet()
+    SimpleDocTemplate(str(pdf_path), pagesize=LETTER).build([
+        Paragraph("Slide 1: Airbus activity within first 4 hours.", styles["BodyText"]),
+        PageBreak(),
+        Paragraph("Slide 2: Logo comparison page.", styles["BodyText"]),
+    ])
+
+    def parse(path):
+        return ParsedDocument(
+            doc_id="slides", source_path=str(path), sha256="c" * 64, n_pages=2, parser="test",
+            elements=[
+                Element("text", "Slide 1: Airbus activity within first 4 hours.", 1),
+                Element("text", "Slide 2: Logo comparison page.", 2),
+            ],
+            tables=[],
+            figures=[
+                RawFigure(page=1, bbox=(0.5, 0.5, 0.95, 0.9), area_frac=0.18, caption="Airbus.com Hour 3"),
+                RawFigure(page=2, bbox=(0.1, 0.2, 0.8, 0.7), area_frac=0.35, caption="Facebook logo"),
+            ],
+        )
+
+    db_path = tmp_path / "slides.db"
+    ingest([pdf_path], db_path, parse=parse)
+
+    with CorpusDB(db_path, mode="ro") as db:
+        m = db.manifest_dict()
+        assert m["figures"]["total"] == 2
+        assert len(m["figures"]["pages"]) == 2
+        ctx = SourceContext(db.conn)("slides", char_start=0, char_end=15)
+        assert ctx["page_figures"] == 1
+
+    region_sizes = []
+    compared = []
+
+    async def mock_vision(req):
+        import io
+
+        raw = base64.b64decode(req["image_png_b64"])
+        img = Image.open(io.BytesIO(raw))
+        region_sizes.append(img.size)
+        return {"observation": "Caption says (Airbus.com Hour 3).", "model": "mock-vis"}
+
+    async def mock_vision_many(req):
+        compared.append((len(req["images_png_b64"]), req["labels"]))
+        return {"observation": "Both logos are identical.", "model": "mock-vis"}
+
+    handlers = {"vision": mock_vision, "vision_many": mock_vision_many}
+    async with SandboxedRepl(rpc_handlers=handlers) as repl:
+        await repl.start(mode="docdb", corpus_db=str(db_path))
+        r1 = await repl.exec_cell(
+            "rows = db.execute('SELECT page, fig_idx, caption FROM figures ORDER BY page').fetchall()\n"
+            "assert len(rows) == 2, rows\n"
+            "v = view_region('slides', 1, fig_idx=1, prompt='Read caption', dpi=300, grid=True)\n"
+            "FINAL('3 hours', views=[v['id']])"
+        )
+        assert r1.ok, r1.error
+        assert r1.final["verification"]["views"][0]["dpi"] == 300
+        assert r1.final["verification"]["views"][0]["grid"] is True
+        assert region_sizes and region_sizes[0][0] > 400  # 300 DPI crop has crisp pixels
+
+        r2 = await repl.exec_cell(
+            "c = compare_pages([('slides', 1), {'doc_id': 'slides', 'page': 2, 'fig_idx': 1}], 'Compare logos')\n"
+            "FINAL('Yes, consistent.', views=[c['id']])"
+        )
+        assert r2.ok, r2.error
+        assert compared == [(2, ["[Image 1: doc=slides, page=1]", "[Image 2: doc=slides, page=2, fig=1]"])]
+        assert len(r2.final["verification"]["views"][0]["pages"]) == 2
+
+    # Verify claim_review forwards page_figures from SourceContext.
+    with sqlite3.connect(str(db_path)) as conn:
+        sc = SourceContext(conn)("slides", char_start=0, char_end=15)
+    sub = MockLLM(default=json.dumps({"reviews": [{
+        "field_id": "f0", "verdict": "insufficient", "evidence_ids": ["f0q0m0"],
+        "reason": "Page has an uninspected embedded figure.",
+    }]}))
+    rev = await review_final(
+        {"value": "4 hours", "verification": {"passed": True, "check": "lexical_source_match",
+         "quotes": [{"quote": "Slide 1", "matched": True, "doc_id": "slides", "char_start": 0,
+                     "char_end": 7, "source_context": sc}]}},
+        [("q1", "In how many hours did Airbus add a pop-up?")],
+        batch=False, client=sub, model="sub", ledger=BudgetLedger(),
+    )
+    sent_ev = json.loads(sub.calls[0]["prompt"])["fields"][0]["evidence"][0]
+    assert sent_ev["page_figures"] == 1
+    assert rev["fields"][0]["verdict"] == "insufficient"
+
+
+

@@ -28,26 +28,50 @@ def _is_numeric_gold(gold: str) -> bool:
     return bool(_NUMERIC_GOLD.match(gold.strip()))
 
 
-def _download(url: str, cache: Path) -> Path | None:
+PATRONUS_PDF_BASE = "https://raw.githubusercontent.com/patronus-ai/financebench/main/pdfs"
+
+
+def _pdf_readable(path: Path) -> bool:
+    """Confirm the file is a valid PDF that PDFium can open with >=1 page."""
+    try:
+        if path.read_bytes()[:5] != b"%PDF-":
+            return False
+        import pypdfium2 as pdfium
+
+        doc = pdfium.PdfDocument(str(path))
+        try:
+            return len(doc) > 0
+        finally:
+            doc.close()
+    except Exception:
+        return False
+
+
+def _download(url: str, cache: Path, *, fallback_name: str | None = None) -> Path | None:
     import httpx
 
     out = cache / (hashlib.md5(url.encode()).hexdigest()[:8] + "_" + url.split("/")[-1])
     if out.exists():
-        # a previous run may have cached a non-PDF (HTML error page); purge it
-        if out.read_bytes()[:5] == b"%PDF-":
+        if _pdf_readable(out):
             return out
-        out.unlink()
+        out.unlink(missing_ok=True)
     cache.mkdir(parents=True, exist_ok=True)
     try:
         resp = httpx.get(url, follow_redirects=True, timeout=60,
                          headers={"User-Agent": "rnsr-eval/1.0"})
         resp.raise_for_status()
-        if resp.content[:5] != b"%PDF-":   # host served HTML/login page
-            return None
-        out.write_bytes(resp.content)
-        return out
+        if resp.content[:5] == b"%PDF-":
+            out.write_bytes(resp.content)
+            if _pdf_readable(out):
+                return out
+            out.unlink(missing_ok=True)
     except Exception:
-        return None
+        pass
+    if fallback_name:
+        fb_url = f"{PATRONUS_PDF_BASE}/{fallback_name}.pdf"
+        if fb_url != url:
+            return _download(fb_url, cache)
+    return None
 
 
 def load_financebench(limit: int | None = None,
@@ -59,7 +83,7 @@ def load_financebench(limit: int | None = None,
     for row in ds:
         if limit and len(items) >= limit:
             break
-        pdf = _download(row["doc_link"], cache)
+        pdf = _download(row["doc_link"], cache, fallback_name=row.get("doc_name"))
         if pdf is None:
             continue  # unreachable filing; skip rather than fail the run
         gold = str(row["answer"])

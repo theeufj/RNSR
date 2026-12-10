@@ -84,11 +84,7 @@ that task's relevant source scope or an explicit negative provision.
 Parent page_vision evidence items contain parent-rendered page-image
 observations anchored by doc_id, page, and png_sha256: treat them as valid
 evidence for charts, figures, diagrams, logos, colors, page layout, and visual
-tables. Conversely, if a question asks about visual/slide content (logos,
-pop-ups, screenshots, charts, diagrams, colors, or figure counts) and the
-supplied evidence contains ONLY text quotes from a page with page_figures > 0
-(and NO page_vision item), mark it insufficient so the model inspects the
-embedded figure(s) via view_region / view_page / compare_pages before answering. When a filing covers a 12-month fiscal period ending in or adjacent to
+tables. When a filing covers a 12-month fiscal period ending in or adjacent to
 (±1 year) the requested calendar year under a shifted fiscal label (e.g. fiscal
 2022 ended Jan 2023 when asked for FY2023), accept an answer that reports that
 period's value AND explicitly states the filing's exact label/end date; NEVER

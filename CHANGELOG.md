@@ -185,6 +185,19 @@
     `compare_pages(items, prompt)` backed by native multi-image `vision_many`
     across Anthropic, Gemini, and OpenAI clients for direct side-by-side logo,
     color, and multi-panel comparison.
+- Calibrated selective answering, full-150 FinanceBench recovery, and held-out splits:
+  - Added `rnsr/harness/selective.py` and `rnsr/eval/selective_eval.py`:
+    L2-regularized selective-answering head + optional 1-shot Sufficient-Context
+    autorater evaluated via 5-fold out-of-fold AUROC, AURC, and
+    accuracy@coverage curves (comparing directly against legacy trust tiers).
+  - Updated `financebench.py` with PDFium readability verification and
+    PatronusAI's canonical official GitHub PDF mirror fallback so all 150/150
+    public FinanceBench filings load without dead IR links or corrupt PDFs.
+  - Added strictly held-out evaluation splits (`cuad-long-heldout` over the 10
+    untouched 100k–199k-char contracts; `mmlongbench-doc-heldout` excluding all
+    6 dev PDFs), added `officeqa-pro` / `officeqa-pro-v2` loader
+    (`rnsr/eval/datasets/officeqa.py`), and dialed back the aggressive
+    `page_figures > 0` hard rejection rule in `claim_review.py`.
 
 ### Prior October 2026 changes (included in 1.0.0rc1)
 

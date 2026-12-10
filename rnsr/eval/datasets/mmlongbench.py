@@ -95,10 +95,12 @@ def stratified_mmlongbench(
     max_pages: int = 60,
     dataset_id: str = DATASET_ID,
     record: Path | None = None,
+    exclude_docs: set[str] | None = None,
 ) -> list[EvalItem]:
     """Fixed, seeded subset balanced across table / text / visual / unanswerable
     concentrated on the densest multi-category PDFs (so every ingested PDF
-    serves ~8-15 questions). Honours ``record`` if it already exists."""
+    serves ~8-15 questions). Honours ``record`` if it already exists. Pass
+    ``exclude_docs`` to sample a strictly held-out evaluation split."""
     import pypdfium2 as pdfium
     from datasets import load_dataset
 
@@ -111,9 +113,13 @@ def stratified_mmlongbench(
         return [by_qid[q] for q in chosen_qids if q in by_qid]
 
     ds = load_dataset(dataset_id, split="train")
+    excluded = set(exclude_docs or ())
     by_doc: dict[str, list[tuple[int, dict, str]]] = {}
     for idx, row in enumerate(ds):
-        by_doc.setdefault(str(row["doc_id"]), []).append((idx, row, _classify_source(row)))
+        doc_id = str(row["doc_id"])
+        if doc_id in excluded:
+            continue
+        by_doc.setdefault(doc_id, []).append((idx, row, _classify_source(row)))
 
     rng = random.Random(seed)
     # Rank documents that cover all 4 classes and have many table + unanswerable items.

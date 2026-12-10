@@ -250,8 +250,9 @@ def eval_tables_cmd(
 def eval_cmd(
     benchmark: str = typer.Option(..., "--benchmark", "-b",
                                   help="synthetic-oolong | oolong | financebench | mmlongbench-doc | "
-                                       "matter | poisoned-matter | office | cuad | cuad-long | "
-                                       "contractnli | legalbench"),
+                                       "mmlongbench-doc-heldout | officeqa-pro | officeqa-pro-v2 | "
+                                       "matter | poisoned-matter | poisoned-matter-hard | office | "
+                                       "cuad | cuad-long | cuad-long-heldout | contractnli | legalbench"),
     system: str = typer.Option("docdb", "--system", "-s",
                                help="docdb | rlm-classic | dci | dci-raw | stuffing | closed-book | "
                                     "bm25-rag | vector-rag | rerank-rag | graph-rag"),
@@ -309,17 +310,41 @@ def eval_cmd(
         # long-contract regime: where context-stuffing strains (~50k-190k tokens)
         items = load_cuad(limit=limit, seed=seed, min_context_chars=200_000,
                           max_context_chars=750_000, per_contract=20, balanced=True)
-    elif benchmark == "mmlongbench-doc":
+    elif benchmark == "cuad-long-heldout":
+        from rnsr.eval.datasets.legal import load_cuad
+
+        # Strictly held-out long contracts (100k-199,999 chars): zero overlap with
+        # the 4 >=200k-char contracts used during cuad-long development.
+        items = load_cuad(limit=limit, seed=seed, min_context_chars=100_000,
+                          max_context_chars=199_999, per_contract=10, balanced=True)
+    elif benchmark in ("mmlongbench-doc", "mmlongbench-doc-heldout"):
         from rnsr.eval.datasets.mmlongbench import load_mmlongbench, stratified_mmlongbench
 
+        dev_docs = (
+            {
+                "PIP_Seniors-and-Tech-Use_040314.pdf",
+                "indonesiamobilemarketresearch-ag-150106055934-conversion-gate02_95.pdf",
+                "afe620b9beac86c1027b96d31d396407.pdf",
+                "e79deb02a0c0e87511080836c5d4347b.pdf",
+                "8dfc21ec151fb9d3578fc32d5c4e5df9.pdf",
+                "germanwingsdigitalcrisisanalysis-150403064828-conversion-gate01_95.pdf",
+            }
+            if benchmark == "mmlongbench-doc-heldout"
+            else None
+        )
         if stratify:
             items = stratified_mmlongbench(
                 stratify, seed=seed,
                 dataset_id=dataset_id or "yubo2333/MMLongBench-Doc",
                 record=run_dir / f"{benchmark}-subset.json",
+                exclude_docs=dev_docs,
             )
         else:
             items = load_mmlongbench(limit=limit, dataset_id=dataset_id or "yubo2333/MMLongBench-Doc")
+    elif benchmark in ("officeqa-pro", "officeqa-pro-v2"):
+        from rnsr.eval.datasets.officeqa import load_officeqa
+
+        items = load_officeqa("pro-v2" if benchmark == "officeqa-pro-v2" else "pro", limit=limit)
     elif benchmark in ("poisoned-matter", "poisoned-matter-hard"):
         from rnsr.eval.datasets.poisoned_matter import generate_poisoned_matter
 

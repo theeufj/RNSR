@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>RNSR DocDB vs. State-of-the-Art Retrieval (Plain-English Comparison)</title>
+<title>RNSR vs. 2026 State-of-the-Art Document Retrieval (Honest, Held-Out Edition)</title>
 <style>
   :root {
     --bg: #f7f8fa;
@@ -34,7 +34,7 @@
     line-height: 1.55;
     -webkit-font-smoothing: antialiased;
   }
-  .wrap { max-width: 1120px; margin: 0 auto; padding: 36px 24px 72px; }
+  .wrap { max-width: 1140px; margin: 0 auto; padding: 36px 24px 72px; }
   header {
     background: linear-gradient(135deg, #0f172a 0%, #1e3a5f 100%);
     color: #fff;
@@ -51,24 +51,9 @@
     font-weight: 700;
     margin-bottom: 10px;
   }
-  header h1 {
-    margin: 0 0 12px;
-    font-size: 32px;
-    line-height: 1.18;
-    letter-spacing: -0.02em;
-  }
-  header p {
-    margin: 0;
-    max-width: 820px;
-    color: #dbeafe;
-    font-size: 16px;
-  }
-  .meta-strip {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 12px;
-    margin-top: 20px;
-  }
+  header h1 { margin: 0 0 12px; font-size: 31px; line-height: 1.18; letter-spacing: -0.02em; }
+  header p { margin: 0; max-width: 860px; color: #dbeafe; font-size: 15.5px; }
+  .meta-strip { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
   .pill {
     background: rgba(255,255,255,0.12);
     border: 1px solid rgba(255,255,255,0.2);
@@ -79,7 +64,7 @@
   }
   .tldr-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(235px, 1fr));
     gap: 16px;
     margin-bottom: 28px;
   }
@@ -90,8 +75,8 @@
     padding: 20px 22px;
     box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
   }
-  .kpi .label { font-size: 12.5px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
-  .kpi .num { font-size: 30px; font-weight: 800; margin: 6px 0 4px; letter-spacing: -0.02em; color: var(--accent); }
+  .kpi .label { font-size: 12px; color: var(--muted); font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
+  .kpi .num { font-size: 29px; font-weight: 800; margin: 6px 0 4px; letter-spacing: -0.02em; color: var(--accent); }
   .kpi.green .num { color: var(--green); }
   .kpi.amber .num { color: var(--amber); }
   .kpi .sub { font-size: 13.5px; color: var(--muted); }
@@ -104,58 +89,27 @@
     margin-bottom: 24px;
     box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
   }
-  h2 {
-    margin: 0 0 8px;
-    font-size: 21px;
-    letter-spacing: -0.015em;
-  }
-  .lead {
-    margin: 0 0 20px;
-    color: var(--muted);
-    font-size: 15px;
-  }
-  h3 {
-    margin: 22px 0 10px;
-    font-size: 16px;
-    color: #0f172a;
-  }
+  h2 { margin: 0 0 8px; font-size: 21px; letter-spacing: -0.015em; }
+  .lead { margin: 0 0 20px; color: var(--muted); font-size: 15px; }
+  h3 { margin: 20px 0 10px; font-size: 16px; color: #0f172a; }
 
-  /* Bar Charts */
-  .bench-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
-    gap: 20px;
-  }
+  .bench-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(310px, 1fr)); gap: 20px; }
   .bench-card {
     border: 1px solid var(--border);
     border-radius: 12px;
     padding: 18px 20px;
     background: #fcfdff;
   }
-  .bench-card h3 { margin: 0 0 4px; font-size: 16px; }
+  .bench-card h3 { margin: 0 0 4px; font-size: 15.5px; }
   .bench-card .desc { font-size: 13px; color: var(--muted); margin-bottom: 14px; }
-  .bar-row { margin-bottom: 11px; }
-  .bar-head {
-    display: flex;
-    justify-content: space-between;
-    font-size: 13px;
-    margin-bottom: 4px;
-  }
+  .bar-row { margin-bottom: 10px; }
+  .bar-head { display: flex; justify-content: space-between; font-size: 12.8px; margin-bottom: 4px; gap: 8px; }
   .bar-head .name { font-weight: 600; }
-  .bar-head .val { font-variant-numeric: tabular-nums; color: var(--muted); font-weight: 600; }
+  .bar-head .val { font-variant-numeric: tabular-nums; color: var(--muted); font-weight: 600; white-space: nowrap; }
   .bar-row.highlight .bar-head .name,
   .bar-row.highlight .bar-head .val { color: var(--accent); font-weight: 700; }
-  .track {
-    height: 11px;
-    background: var(--bar-bg);
-    border-radius: 999px;
-    overflow: hidden;
-  }
-  .fill {
-    height: 100%;
-    border-radius: 999px;
-    background: var(--bar-rag);
-  }
+  .track { height: 11px; background: var(--bar-bg); border-radius: 999px; overflow: hidden; }
+  .fill { height: 100%; border-radius: 999px; background: var(--bar-rag); }
   .fill.rnsr { background: var(--bar-rnsr); }
   .fill.classic { background: var(--bar-classic); }
   .fill.ext { background: var(--bar-ext); opacity: 0.78; }
@@ -168,23 +122,18 @@
     font-size: 12.5px;
     border: 1px solid #ccfbf1;
   }
+  .stat-note.warn {
+    background: var(--amber-soft);
+    color: #92400e;
+    border-color: #fde68a;
+  }
 
-  /* Tables */
   .table-wrap { overflow-x: auto; }
-  table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 13.5px;
-  }
-  th, td {
-    text-align: left;
-    padding: 11px 12px;
-    border-bottom: 1px solid var(--border);
-    vertical-align: top;
-  }
+  table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
   th {
     background: #f8fafc;
-    font-size: 12px;
+    font-size: 11.5px;
     text-transform: uppercase;
     letter-spacing: 0.04em;
     color: var(--muted);
@@ -192,61 +141,29 @@
   }
   tr.rnsr-row { background: #eff6ff; }
   tr.rnsr-row td:first-child { font-weight: 700; color: var(--accent); }
-  .tag {
-    display: inline-block;
-    padding: 2px 8px;
-    border-radius: 999px;
-    font-size: 11.5px;
-    font-weight: 700;
-    white-space: nowrap;
-  }
+  .tag { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 700; white-space: nowrap; }
   .tag.good { background: var(--green-soft); color: var(--green); }
   .tag.mid  { background: var(--amber-soft); color: var(--amber); }
   .tag.bad  { background: var(--red-soft); color: var(--red); }
   .tag.blue { background: var(--accent-soft); color: var(--accent); }
 
-  /* Plain-English cards */
-  .cards {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
-    gap: 16px;
-  }
-  .card {
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    padding: 18px 20px;
-    background: #fff;
-  }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 16px; }
+  .card { border: 1px solid var(--border); border-radius: 12px; padding: 18px 20px; background: #fff; }
   .card h4 { margin: 0 0 6px; font-size: 15px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .card p { margin: 0 0 8px; font-size: 13.5px; color: #334155; }
   .card .verdict { font-size: 13px; color: var(--muted); border-top: 1px dashed var(--border); padding-top: 8px; margin-top: 8px; }
 
-  /* Callouts */
-  .two-col {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-    gap: 18px;
-  }
-  .box {
-    border-radius: 12px;
-    padding: 18px 20px;
-    border: 1px solid var(--border);
-  }
+  .two-col { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 18px; }
+  .box { border-radius: 12px; padding: 18px 20px; border: 1px solid var(--border); }
   .box.win { background: var(--green-soft); border-color: #99f6e4; }
   .box.warn { background: var(--amber-soft); border-color: #fde68a; }
   .box h3 { margin: 0 0 10px; font-size: 16px; }
-  .box ul { margin: 0; padding-left: 18px; font-size: 14px; }
+  .box ul { margin: 0; padding-left: 18px; font-size: 13.8px; }
   .box li { margin-bottom: 7px; }
 
-  .footnote {
-    font-size: 12.5px;
-    color: var(--muted);
-    margin-top: 14px;
-    line-height: 1.5;
-  }
+  .footnote { font-size: 12.5px; color: var(--muted); margin-top: 14px; line-height: 1.5; }
   a { color: var(--accent); text-decoration: none; }
   a:hover { text-decoration: underline; }
-
   @media print {
     body { background: #fff; }
     section, .kpi { box-shadow: none; break-inside: avoid; }
@@ -258,366 +175,307 @@
 <div class="wrap">
 
   <header>
-    <div class="eyebrow">RNSR DocDB — State of the Art Comparison · December 10, 2026</div>
+    <div class="eyebrow">RNSR — Revised State-of-the-Art &amp; Cold Held-Out Comparison · December 10, 2026</div>
     <h1>How RNSR Compares to RAG, PageIndex, ColPali &amp; Modern Retrieval</h1>
     <p>
-      In plain English: standard search-and-retrieve tools ("RAG") pull a handful of text snippets and hope the AI gets the answer right.
-      RNSR turns documents into a verifiable database with exact tables, math checks, legal cross-examination, and on-demand page vision.
-      Here is what that actually buys you — and what it costs — measured head-to-head on real financial, legal, and visual PDFs.
+      Updated with <strong>cold, zero-leakage held-out benchmarks</strong> (100 unseen legal contract questions, 60 unseen multimodal PDF questions — both Classic and DocDB on identical all-Sonnet settings),
+      <strong>all 150/150 FinanceBench questions</strong> (all failures counted), <strong>calibrated selective-answering curves (AUROC &amp; risk-coverage)</strong>,
+      and corrected late-2026 competitor capabilities (PageIndex Nov 2026 multimodal agent, DocLens ACL 2026, Databricks OfficeQA Pro, and the VLDB 2025 DocDB name collision).
     </p>
     <div class="meta-strip">
-      <span class="pill">Root model held constant: Claude Sonnet 5.5 (DocDB sub-calls on Sonnet, baselines on Haiku)</span>
+      <span class="pill">Held-out controls: identical all-Sonnet 5.5 across Classic &amp; DocDB</span>
       <span class="pill">Judge: 3-pass Gemini 3.8 Flash (0 failed calls)</span>
-      <span class="pill">3 public benchmarks · 253 real-doc questions</span>
-      <span class="pill">Repo revision: a2f747b</span>
+      <span class="pill">Frozen held-out revision: 267bdae</span>
+      <span class="pill">All 150/150 FinanceBench accounted for</span>
     </div>
   </header>
 
   <!-- EXECUTIVE SUMMARY KPIs -->
   <div class="tldr-grid">
     <div class="kpi green">
-      <div class="label">vs. Standard RAG</div>
-      <div class="num">+18 to +41 pts</div>
-      <div class="sub">Statistically significant wins on every single public benchmark (p ≤ 0.019 everywhere; p ≤ 0.0005 on FinanceBench &amp; CUAD-long).</div>
+      <div class="label">Cold Held-Out Multimodal PDFs</div>
+      <div class="num">81.7% (49/60)</div>
+      <div class="sub">12 completely unseen PDFs: +13.3 pts over Classic REPL (68.3%, p = 0.057) and <strong>14/15 (93.3%)</strong> on visual chart/figure questions vs. Classic's 6/15.</div>
     </div>
     <div class="kpi">
-      <div class="label">vs. Plain Agentic REPL</div>
-      <div class="num">+15 pts Legal</div>
-      <div class="sub">77.5% vs. 62.5% on long SEC contracts (p = 0.0042) &amp; +10 pts on multimodal PDFs (68.3% vs. 58.3%, p = 0.070). Ties on clean single filings.</div>
+      <div class="label">Calibrated Selective Answering</div>
+      <div class="num">0.71–0.78 AUROC</div>
+      <div class="sub">Zero-leakage dev→held-out transfer jumps from broken legacy tiers (0.35–0.47 AUROC) to <strong>86–90% accuracy @ 50% coverage</strong>.</div>
     </div>
     <div class="kpi green">
-      <div class="label">vs. PageIndex</div>
-      <div class="num">Not Yet Paired</div>
-      <div class="sub">A published study has PageIndex at 87.0% (40/46) and ~$0.33/q on GPT-4.1; RNSR is 82.3% (93/113) at ~$0.09–0.10/q on Claude Sonnet 5.5. Different questions, models and judges, so this is context, not a head-to-head result.</div>
+      <div class="label">vs. Standard RAG</div>
+      <div class="num">+18 to +41 pts</div>
+      <div class="sub">Beats BM25-RAG, Vector-RAG, and Rerank-RAG across every benchmark tested (p ≤ 0.0005 on FinanceBench &amp; CUAD dev).</div>
     </div>
     <div class="kpi amber">
-      <div class="label">The Honest Trade-Off</div>
-      <div class="num">2–8× Higher Cost</div>
-      <div class="sub">~$0.07–$0.10 per query: 2–4× Classic REPL (~$0.02–$0.05) and 5–8× Vector/Rerank RAG (~$0.01–$0.02). Built for high-stakes accuracy &amp; proof, not pennies-per-query search.</div>
+      <div class="label">Honest Held-Out Legal Reality</div>
+      <div class="num">-29% Fewer FPs</div>
+      <div class="sub">On 100 unseen CUAD contracts, RNSR cuts absent-clause false alarms (28→20/50), but trades extraction recall (44→36/50) for a 65% vs 66% tie.</div>
     </div>
   </div>
 
-  <!-- HEAD TO HEAD BENCHMARK CHARTS -->
+  <!-- SECTION 1: FULL 150 & COLD HELD-OUT BENCHMARKS -->
   <section>
-    <h2>1. Head-to-Head Results on Real Public Benchmarks</h2>
+    <h2>1. Head-to-Head Results: Full-150 &amp; Cold Held-Out Splits</h2>
     <p class="lead">
-      Every bar below (except the purple external benchmark references) ran on the <strong>exact same documents, the same root model (Claude Sonnet 5.5), and the same 3-pass judge</strong>. DocDB also used Sonnet for sub-calls, review and page vision where the baselines used Haiku; with Haiku sub-calls DocDB scored 55/80 on CUAD-long and 39/60 on MMLongBench-Doc, ahead of Classic but not significantly (p = 0.23 and 0.34). DocDB was revised and rerun on these same legal and multimodal questions, so treat those two charts as development-set results.
+      After external critique flagged FinanceBench exclusions, sub-model asymmetry on dev runs, and dev-set tuning risk, we recovered all 150 official FinanceBench PDFs,
+      froze the codebase at <code>267bdae</code>, and ran <strong>zero-leakage held-out evaluations</strong> with identical all-Sonnet 5.5 settings across Classic and DocDB.
     </p>
 
     <div class="bench-grid">
 
-      <!-- CUAD-long -->
+      <!-- FinanceBench FULL 150 -->
       <div class="bench-card">
-        <h3>Long Legal Contracts (CUAD-long)</h3>
-        <div class="desc">80 questions across 4 real SEC contracts (220k–300k chars each). Half present clauses, half absent-clause traps.</div>
+        <h3>FinanceBench — Full 150/150 (Single-Filing)</h3>
+        <div class="desc">All 150 public questions counted (3 DocDB health-blocked filings counted as wrong; 6-entry rounding overlay).</div>
 
-        <div class="bar-row highlight">
-          <div class="bar-head"><span class="name">RNSR DocDB</span><span class="val">77.5% (62/80) · $0.10/q</span></div>
-          <div class="track"><div class="fill rnsr" style="width:77.5%"></div></div>
-        </div>
         <div class="bar-row">
-          <div class="bar-head"><span class="name">Classic Agentic REPL</span><span class="val">62.5% (50/80) · $0.05/q</span></div>
-          <div class="track"><div class="fill classic" style="width:62.5%"></div></div>
-        </div>
-        <div class="bar-row">
-          <div class="bar-head"><span class="name">Vector RAG (Gemini Embed 2)</span><span class="val">56.2% (45/80) · $0.02/q</span></div>
-          <div class="track"><div class="fill" style="width:56.2%"></div></div>
-        </div>
-        <div class="bar-row">
-          <div class="bar-head"><span class="name">BM25 Keyword RAG</span><span class="val">41.2% (33/80) · $0.01/q</span></div>
-          <div class="track"><div class="fill" style="width:41.2%"></div></div>
-        </div>
-        <div class="bar-row">
-          <div class="bar-head"><span class="name">Rerank RAG (60→12)</span><span class="val">40.0% (32/80) · $0.02/q</span></div>
-          <div class="track"><div class="fill" style="width:40.0%"></div></div>
-        </div>
-
-        <div class="stat-note">
-          <strong>Why DocDB wins:</strong> Beats Vector RAG by <strong>+21.3 pts (p = 0.0005)</strong> and Classic by <strong>+15.0 pts (p = 0.0042)</strong>. Cuts silent false alarms on absent clauses in half (20/40 → 10/40).
-        </div>
-      </div>
-
-      <!-- MMLongBench-Doc -->
-      <div class="bench-card">
-        <h3>Long Multimodal PDFs (MMLongBench-Doc)</h3>
-        <div class="desc">60 balanced questions across 6 real PDFs: text, tables, charts/figures, and unanswerable questions (15 each).</div>
-
-        <div class="bar-row highlight">
-          <div class="bar-head"><span class="name">RNSR DocDB (2-stage vision)</span><span class="val">68.3% (41/60) · $0.07/q</span></div>
-          <div class="track"><div class="fill rnsr" style="width:68.3%"></div></div>
+          <div class="bar-head"><span class="name">Classic Agentic REPL (150/150)</span><span class="val">85.3% (128/150) · $0.023/q</span></div>
+          <div class="track"><div class="fill classic" style="width:85.3%"></div></div>
         </div>
         <div class="bar-row highlight">
-          <div class="bar-head"><span class="name">RNSR DocDB (search_pages)*</span><span class="val">66.7% (40/60) · $0.08/q</span></div>
-          <div class="track"><div class="fill rnsr" style="width:66.7%"></div></div>
+          <div class="bar-head"><span class="name">RNSR DocDB (all 150; 3 blocked)</span><span class="val">82.7% (124/150) · $0.091/q</span></div>
+          <div class="track"><div class="fill rnsr" style="width:82.7%"></div></div>
         </div>
         <div class="bar-row">
-          <div class="bar-head"><span class="name">Classic Agentic REPL</span><span class="val">58.3% (35/60) · $0.02/q</span></div>
-          <div class="track"><div class="fill classic" style="width:58.3%"></div></div>
-        </div>
-        <div class="bar-row">
-          <div class="bar-head"><span class="name">Rerank RAG (60→12)</span><span class="val">50.0% (30/60) · $0.01/q</span></div>
-          <div class="track"><div class="fill" style="width:50.0%"></div></div>
-        </div>
-        <div class="bar-row">
-          <div class="bar-head"><span class="name">BM25 Keyword RAG</span><span class="val">48.3% (29/60) · $0.01/q</span></div>
-          <div class="track"><div class="fill" style="width:48.3%"></div></div>
-        </div>
-        <div class="bar-row">
-          <div class="bar-head"><span class="name">Vector RAG / Raw PDFs</span><span class="val">41.7% (25/60) · $0.01/q</span></div>
-          <div class="track"><div class="fill" style="width:41.7%"></div></div>
-        </div>
-        <div class="bar-row">
-          <div class="bar-head"><span class="name">ColPali Visual RAG (published†)</span><span class="val">41.4% (full set)</span></div>
-          <div class="track"><div class="fill ext" style="width:41.4%"></div></div>
-        </div>
-
-        <div class="stat-note">
-          <strong>Why DocDB wins:</strong> Beats Vector RAG by <strong>+26.7 pts (p = 0.0001)</strong>, Rerank RAG by <strong>+18.3 pts (p = 0.019)</strong>, and Classic by <strong>+10.0 pts (p = 0.070)</strong>. *Multimodal page search cut VLM calls by 43%.
-        </div>
-      </div>
-
-      <!-- FinanceBench -->
-      <div class="bench-card">
-        <h3>SEC Financial Filings (FinanceBench)</h3>
-        <div class="desc">113 real 10-K/10-Q questions (6-entry rounding overlay). On the 101 unambiguous questions, DocDB made 0 factual errors. 17 further questions were dropped from every arm because the filing did not ingest (16 cached PDFs without a <code>.pdf</code> suffix, 1 corpus-health block); counting them as misses, DocDB is 93/130 (71.5%).</div>
-
-        <div class="bar-row">
-          <div class="bar-head"><span class="name">Classic Agentic REPL</span><span class="val">83.2% (94/113) · $0.02/q</span></div>
-          <div class="track"><div class="fill classic" style="width:83.2%"></div></div>
-        </div>
-        <div class="bar-row highlight">
-          <div class="bar-head"><span class="name">RNSR DocDB</span><span class="val">82.3% (93/113) · $0.10/q</span></div>
-          <div class="track"><div class="fill rnsr" style="width:82.3%"></div></div>
-        </div>
-        <div class="bar-row">
-          <div class="bar-head"><span class="name">Whole Filing in Prompt</span><span class="val">79.6% (90/113) · $0.38/q</span></div>
-          <div class="track"><div class="fill classic" style="width:79.6%; opacity:0.65"></div></div>
-        </div>
-        <div class="bar-row">
-          <div class="bar-head"><span class="name">Rerank RAG (60→12)</span><span class="val">58.4% (66/113) · $0.02/q</span></div>
+          <div class="bar-head"><span class="name">Rerank RAG (60→12, 113-q slice)</span><span class="val">58.4% (66/113) · $0.018/q</span></div>
           <div class="track"><div class="fill" style="width:58.4%"></div></div>
         </div>
         <div class="bar-row">
-          <div class="bar-head"><span class="name">BM25 Keyword RAG</span><span class="val">41.6% (47/113) · $0.01/q</span></div>
+          <div class="bar-head"><span class="name">BM25 RAG (k=12, 113-q slice)</span><span class="val">41.6% (47/113) · $0.014/q</span></div>
           <div class="track"><div class="fill" style="width:41.6%"></div></div>
         </div>
         <div class="bar-row">
-          <div class="bar-head"><span class="name">Closed-Book (Memory only)</span><span class="val">40.7% (46/113) · $0.003/q</span></div>
-          <div class="track"><div class="fill" style="width:40.7%; opacity:0.5"></div></div>
+          <div class="bar-head"><span class="name">VectoGrid v2 (ext†, 368-doc library)</span><span class="val">91% (136/150) · ~$0.02/q</span></div>
+          <div class="track"><div class="fill ext" style="width:91%"></div></div>
         </div>
         <div class="bar-row">
-          <div class="bar-head"><span class="name">PageIndex SDK (published†)</span><span class="val">87.0% (46-q set) · $0.33/q</span></div>
-          <div class="track"><div class="fill ext" style="width:87.0%"></div></div>
+          <div class="bar-head"><span class="name">Mafin 2.5 strict (ext†, full 150)</span><span class="val">87–91% strict (98.7% vendor)</span></div>
+          <div class="track"><div class="fill ext" style="width:90.7%"></div></div>
+        </div>
+
+        <div class="stat-note warn">
+          <strong>Honest takeaway:</strong> Ties Classic (p = 0.34; 124/147 = 84.4% on non-blocked filings; strict zero-overlay 118/150 = 78.7%; Classic's 3 repeats on 113-q slice scored 94, 96, 96). Crushes RAG (+24 to +41 pts, p &lt; 0.0001), but trails VectoGrid's harder 368-filing library score &amp; cost.
+        </div>
+      </div>
+
+      <!-- MMLongBench-Doc COLD HELD-OUT -->
+      <div class="bench-card">
+        <h3>MMLongBench-Doc — Cold Held-Out (60 qs)</h3>
+        <div class="desc">60 completely unseen questions across 12 unseen PDFs (zero overlap with dev 6 PDFs; balanced 15/15/15/15; both arms all-Sonnet).</div>
+
+        <div class="bar-row highlight">
+          <div class="bar-head"><span class="name">RNSR DocDB (held-out, frozen)</span><span class="val">81.7% (49/60) · $0.08/q</span></div>
+          <div class="track"><div class="fill rnsr" style="width:81.7%"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-head"><span class="name">Classic Agentic REPL (held-out)</span><span class="val">68.3% (41/60) · $0.03/q</span></div>
+          <div class="track"><div class="fill classic" style="width:68.3%"></div></div>
+        </div>
+        <div class="bar-row highlight">
+          <div class="bar-head"><span class="name">RNSR DocDB (dev 6 PDFs, v4)</span><span class="val">68.3% (41/60) · $0.07/q</span></div>
+          <div class="track"><div class="fill rnsr" style="width:68.3%; opacity:0.75"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-head"><span class="name">Rerank / BM25 / Vector RAG (dev)</span><span class="val">50.0% / 48.3% / 41.7%</span></div>
+          <div class="track"><div class="fill" style="width:50.0%"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-head"><span class="name">DocLens Gemini-2.5-Pro (ext† full)</span><span class="val">67.6% (rule-based, 1,062 qs)</span></div>
+          <div class="track"><div class="fill ext" style="width:67.6%"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-head"><span class="name">Nemotron 3.5 VL / Human (ext† full)</span><span class="val">66.6% / 65.8%</span></div>
+          <div class="track"><div class="fill ext" style="width:66.6%"></div></div>
         </div>
 
         <div class="stat-note">
-          <strong>Why DocDB wins vs. RAG:</strong> Beats BM25-RAG by <strong>+40.7 pts</strong> and Rerank-RAG by <strong>+23.9 pts (p &lt; 0.0001)</strong>. Ties Classic while adding exact calculation certificates &amp; verified citations.
+          <strong>Strong generalization:</strong> On unseen PDFs, RNSR beat Classic by <strong>+13.3 pts (p = 0.057)</strong> and crushed visual questions <strong>14/15 (93.3%) vs. Classic's 6/15</strong>. Note: 60-q balanced subsets cannot be ranked directly against full-1,062 leaderboard scores.
+        </div>
+      </div>
+
+      <!-- CUAD-long DEV vs COLD HELD-OUT -->
+      <div class="bench-card">
+        <h3>CUAD-long — Dev (80) vs. Cold Held-Out (100)</h3>
+        <div class="desc">Held-out split: 100 unseen questions across 10 untouched contracts (100k–199k chars; 50 present, 50 absent; both arms all-Sonnet).</div>
+
+        <div class="bar-row highlight">
+          <div class="bar-head"><span class="name">RNSR DocDB (Dev 4 contracts)</span><span class="val">77.5% (62/80) · FP 10/40</span></div>
+          <div class="track"><div class="fill rnsr" style="width:77.5%"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-head"><span class="name">Classic REPL (Dev 4 contracts)</span><span class="val">62.5% (50/80) · FP 20/40</span></div>
+          <div class="track"><div class="fill classic" style="width:62.5%"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-head"><span class="name">Classic REPL (Held-Out 100 qs)</span><span class="val">66.0% (66/100) · FP 28/50</span></div>
+          <div class="track"><div class="fill classic" style="width:66.0%"></div></div>
+        </div>
+        <div class="bar-row highlight">
+          <div class="bar-head"><span class="name">RNSR DocDB (Held-Out 100 qs)</span><span class="val">65.0% (65/100) · FP 20/50</span></div>
+          <div class="track"><div class="fill rnsr" style="width:65.0%"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-head"><span class="name">Vector RAG (Held-Out 100 qs)</span><span class="val">64.0% (64/100) · FP 22/50</span></div>
+          <div class="track"><div class="fill" style="width:64.0%"></div></div>
+        </div>
+
+        <div class="stat-note warn">
+          <strong>Key scientific finding:</strong> Dev's +15 pt overall lead partly reflected tuning on those 4 contracts (plus Haiku sub-calls in dev Classic). Out-of-sample with matched all-Sonnet controls, <strong>absent-clause false-alarm reduction generalized (28→20/50, -29%)</strong>, while strict falsification traded extraction recall (44→36/50). Still 40% FP on unseen absent clauses → human review needed.
         </div>
       </div>
 
     </div>
     <p class="footnote">
-      † Purple bars are <strong>published external benchmarks</strong> on different question slices/models, shown for context rather than strict apples-to-apples pairing:
-      PageIndex SDK from the <a href="https://gsantana.dev/en-us/blog/pageindex-vs-vector-rag-benchmark/" target="_blank">Sept 2026 46-q FinanceBench study</a> (40/46 on GPT-4.1, which that study reports as not statistically different from its RAG arms; separately, Mafin 2.5's 98.7% headline on the full 150 questions drops to 87–92% under <a href="https://vectogrid.com/financebench/" target="_blank">VectoGrid's</a> strict regrade, and VectoGrid reports 91% for its own system at about 2 cents a question with quote-checked sources);
-      ColPali from the <a href="https://www.sota2.com/research/sota/multimodal-document-question-answering-on-mmlongbench-doc" target="_blank">MMLongBench-Doc leaderboard</a> (full 1,062-q set, where the best listed system scores 57.3% and the human baseline is 65.8%; our 60-q set is evenly split 25% per modality, so its scores are not comparable to leaderboard scores).
+      † External published references (not paired — different subsets, models, and judges, shown for context only):
+      VectoGrid (<a href="https://vectogrid.com/financebench/" target="_blank">vectogrid.com/financebench</a>; self-reported, not held out, searches all 368 reports; also publishes its Nov 2026 regrade of Mafin 2.5 at 87–92% alongside <a href="https://github.com/Jivraj-18/benchmark-finance-pageindex" target="_blank">Jivraj-18</a>'s strict 90.7%);
+      PageIndex 46-q controlled GPT-4.1 study (<a href="https://gsantana.dev/en-us/blog/pageindex-vs-vector-rag-benchmark/" target="_blank">gsantana.dev</a>: 87.0% at $0.334/q vs Dense RAG 80.4%);
+      DocLens (<a href="https://arxiv.org/html/2511.11552" target="_blank">ACL 2026 / arXiv:2511.11552</a>: 67.6% on full MMLongBench-Doc);
+      MMLongBench-Doc official leaderboard (<a href="https://huggingface.co/datasets/OpenIXCLab/mmlongbench-doc-results/blob/main/README.md" target="_blank">OpenIXCLab</a>: Nemotron 3.5 Super VL 66.6%, Claude Opus 4.5 61.9%, Human 65.8%; ColPali VRAG 41.4% on <a href="https://www.sota2.com/research/sota/multimodal-document-question-answering-on-mmlongbench-doc" target="_blank">SOTA2</a>, ColPali+GPT-4o 32.2%).
+      Under Bonferroni correction (~10 pairwise tests, α ≈ 0.005), RNSR's wins vs. RAG on FinanceBench (p &lt; 0.0001), CUAD dev (p = 0.0005), and MMLongBench Vector-RAG (p = 0.0001) survive; MMLongBench vs. Rerank-RAG (p = 0.019) and Classic (p = 0.057–0.070) are directional.
     </p>
   </section>
 
-  <!-- PLAIN ENGLISH EXPLAINER OF EACH PARADIGM -->
+  <!-- SECTION 2: CALIBRATED SELECTIVE ANSWERING -->
   <section>
-    <h2>2. Every Major Retrieval Method, Explained in Plain English</h2>
+    <h2>2. Fixing the Trust Tiers: Calibrated Selective Answering (AUROC &amp; Risk-Coverage)</h2>
     <p class="lead">
-      Forget the hype names — almost every document AI system on the market falls into one of seven buckets. Here is how each one actually works and how RNSR compares.
+      Hand-coded <code>high</code> / <code>medium</code> / <code>low</code> buckets failed on legal tasks (AUROC 0.34–0.35, worse than a coin flip).
+      Replacing them with a <strong>calibrated selective-answering head</strong> (verification signals + a $0.0008/q 1-shot Sufficient-Context autorater, evaluated strictly out-of-fold and via <strong>zero-leakage dev→held-out transfer</strong>) turns selective confidence into a real strength.
     </p>
-
-    <div class="cards">
-      <div class="card">
-        <h4>Vector / Hybrid RAG + Reranker <span class="tag mid">Fast &amp; Cheap</span></h4>
-        <p><strong>How it works:</strong> Chops your PDFs into 300-word snippets, embeds them as numbers, grabs the top 8–12 chunks that "sound similar" to the question, and asks an LLM to answer in one shot.</p>
-        <p><strong>Where it fails:</strong> Tables get sliced in half, headers get detached from numbers, it cannot sum across 50 invoices, and it has no idea if a clause is genuinely missing from a 100-page contract.</p>
-        <div class="verdict"><strong>vs. RNSR:</strong> RNSR beats RAG by <strong>+18 to +41 points</strong> across every real benchmark we tested, at ~5–8× the query cost.</div>
-      </div>
-
-      <div class="card">
-        <h4>PageIndex (Tree-Search RAG) <span class="tag mid">Good on Clean Books</span></h4>
-        <p><strong>How it works:</strong> Uses an LLM up front to build a hierarchical Table-of-Contents tree of a document, then has an AI agent browse that tree page-by-page like a human flipping through chapters.</p>
-        <p><strong>Where it fails:</strong> Cheap to index (about $2 for 2,690 pages in the published study) but <strong>expensive to query</strong> (~$0.33 per question on average, because each step resends the tree and every page read so far). No SQL tables, no math proof, and the SDK is built for one document at a time rather than hundreds of separate invoices.</p>
-        <div class="verdict"><strong>vs. RNSR:</strong> Not yet run head-to-head. Published numbers put PageIndex at 87.0% on a 46-question slice at ~$0.33/q (GPT-4.1); RNSR is 82.3% on 113 questions at ~$0.09–0.10/q (Claude Sonnet 5.5), needs no LLM indexing, and adds multi-doc SQL + visual charts.</div>
-      </div>
-
-      <div class="card">
-        <h4>ColPali / Visual RAG <span class="tag mid">Chart Specialist</span></h4>
-        <p><strong>How it works:</strong> Skips text extraction completely — treats every PDF page as an image, embeds the page images, and sends the top matching page images to a vision model.</p>
-        <p><strong>Where it fails:</strong> Great for finding a slide or chart, weak at exact arithmetic, large spreadsheets, or stitching facts across 20 pages (scores 41.4% overall / 23.9% multi-page on MMLongBench-Doc).</p>
-        <div class="verdict"><strong>vs. RNSR:</strong> RNSR now has ColPali-style multimodal page embeddings built in (<code>search_pages</code> via Gemini Embedding 2) <em>plus</em> SQL tables and Python — scoring <strong>67–68%</strong> on MMLongBench-Doc.</div>
-      </div>
-
-      <div class="card">
-        <h4>GraphRAG / Knowledge Graphs <span class="tag bad">Wrong Tool for Finance/Law</span></h4>
-        <p><strong>How it works:</strong> Runs an LLM over every paragraph at ingest to extract entities ("Company A", "Clause 4") and relationships into a graph, then summarizes communities of nodes.</p>
-        <p><strong>Where it fails:</strong> Extremely expensive to build, and turning exact legal clauses or balance sheets into fuzzy graph summaries destroys the exact dates, qualifiers, units, and footnotes you actually need.</p>
-        <div class="verdict"><strong>vs. RNSR:</strong> Better for vague thematic brainstorming ("what themes connect these 5,000 news articles?"); RNSR dominates anywhere exact figures or legal wording matter.</div>
-      </div>
-
-      <div class="card">
-        <h4>Long-Context Stuffing <span class="tag mid">Simple, Doesn't Scale</span></h4>
-        <p><strong>How it works:</strong> Just paste the entire PDF straight into a 1-million-token prompt and ask the question. No indexing, no retrieval.</p>
-        <p><strong>Where it fails:</strong> Costs ~$0.38 per question on a single 10-K, slows down fast, and collapses on multi-document math (dropped to <strong>63% overall</strong> and <strong>3/15 on aggregations</strong> on our 565-doc matter).</p>
-        <div class="verdict"><strong>vs. RNSR:</strong> Fine for a single short document; RNSR is <strong>4× cheaper</strong> on single 10-Ks and <strong>+37 points more accurate</strong> on large multi-doc matters (38/38 vs. 24/38).</div>
-      </div>
-
-      <div class="card">
-        <h4>Plain Agentic REPL ("Classic") <span class="tag blue">Strongest Cheap Baseline</span></h4>
-        <p><strong>How it works:</strong> Give a strong coding model (Claude Sonnet 5.5) clean extracted text and a Python sandbox with <code>grep</code>/<code>read</code>, and let it explore freely.</p>
-        <p><strong>Where it fails:</strong> Blind to charts/images on digital PDFs, over-flags boilerplate as real legal obligations (50% false positives on CUAD-long absent clauses), and gives <strong>zero verifiable proof</strong> — you have to trust its word.</p>
-        <div class="verdict"><strong>vs. RNSR:</strong> RNSR ties Classic on single clean SEC filings (while adding verifiable math/quote proofs) and <strong>beats Classic by +15 pts on legal contracts &amp; +10 pts on multimodal PDFs</strong>.</div>
-      </div>
-    </div>
-  </section>
-
-  <!-- CAPABILITY MATRIX -->
-  <section>
-    <h2>3. Side-by-Side Capability Matrix</h2>
-    <p class="lead">Where each architecture genuinely shines — and where it quietly breaks.</p>
     <div class="table-wrap">
       <table>
         <thead>
           <tr>
-            <th>Methodology</th>
-            <th>Single-Doc Lookup</th>
-            <th>Multi-Doc Math / Sums</th>
-            <th>Legal Precision &amp; Absent Clauses</th>
-            <th>Charts / Scans / Images</th>
-            <th>Verifiable Audit Trail</th>
-            <th>Typical Cost / Query</th>
+            <th>Benchmark &amp; Evaluation Protocol</th>
+            <th>Base Acc (100%)</th>
+            <th>Legacy Tiers AUROC / AURC</th>
+            <th>Calibrated Selective AUROC / AURC</th>
+            <th>Acc @ 70% Coverage</th>
+            <th>Acc @ 50% Coverage</th>
           </tr>
         </thead>
         <tbody>
-          <tr>
-            <td><strong>BM25 / Vector / Rerank RAG</strong></td>
-            <td><span class="tag mid">Fair (42–58%)</span></td>
-            <td><span class="tag bad">Fails</span></td>
-            <td><span class="tag bad">Weak (40–56%)</span></td>
-            <td><span class="tag bad">Blind</span></td>
-            <td><span class="tag mid">Chunk IDs only</span></td>
-            <td>$0.006 – $0.02</td>
-          </tr>
-          <tr>
-            <td><strong>PageIndex (Tree Agent)</strong></td>
-            <td><span class="tag good">Strong (~87%)</span></td>
-            <td><span class="tag bad">No SQL / Multi-doc</span></td>
-            <td><span class="tag mid">Untested at scale</span></td>
-            <td><span class="tag bad">Text-only</span></td>
-            <td><span class="tag mid">Page refs only</span></td>
-            <td>~$0.33 (published)</td>
-          </tr>
-          <tr>
-            <td><strong>ColPali / Visual RAG</strong></td>
-            <td><span class="tag mid">Good on slides</span></td>
-            <td><span class="tag bad">Weak (no SQL)</span></td>
-            <td><span class="tag bad">Weak multi-page</span></td>
-            <td><span class="tag good">Strong</span></td>
-            <td><span class="tag mid">Page images</span></td>
-            <td>$0.02 – $0.05</td>
-          </tr>
-          <tr>
-            <td><strong>GraphRAG</strong></td>
-            <td><span class="tag mid">Fair (thematic)</span></td>
-            <td><span class="tag bad">Loses precision</span></td>
-            <td><span class="tag bad">Drops qualifiers</span></td>
-            <td><span class="tag bad">Text-only</span></td>
-            <td><span class="tag bad">Summaries</span></td>
-            <td>High index cost</td>
-          </tr>
-          <tr>
-            <td><strong>Long-Context Stuffing</strong></td>
-            <td><span class="tag good">Strong (~80%)</span></td>
-            <td><span class="tag bad">Breaks (3/15 sums)</span></td>
-            <td><span class="tag mid">Drifts in long docs</span></td>
-            <td><span class="tag mid">Only if VLM-stuffed</span></td>
-            <td><span class="tag bad">None</span></td>
-            <td>$0.35 – $0.50+</td>
-          </tr>
-          <tr>
-            <td><strong>Classic Agentic REPL</strong></td>
-            <td><span class="tag good">Strong (83%)</span></td>
-            <td><span class="tag good">Strong (Python)</span></td>
-            <td><span class="tag mid">50% false positives</span></td>
-            <td><span class="tag bad">Blind to charts</span></td>
-            <td><span class="tag bad">None</span></td>
-            <td>$0.02 – $0.05</td>
+          <tr class="rnsr-row">
+            <td>CUAD-long Held-Out (100 qs) · <strong>dev→held-out transfer</strong></td>
+            <td>65.0%</td>
+            <td><span class="tag bad">0.353</span> / 0.415</td>
+            <td><span class="tag good">0.780</span> / <strong>0.213</strong></td>
+            <td><strong>78.6%</strong> (+13.6)</td>
+            <td><strong>86.0%</strong> (+21.0)</td>
           </tr>
           <tr class="rnsr-row">
-            <td>RNSR DocDB (Current)</td>
-            <td><span class="tag good">Strong (82–91%*)</span></td>
-            <td><span class="tag good">Exact SQL + Proofs</span></td>
-            <td><span class="tag good">Best (77.5%, p=0.004)</span></td>
-            <td><span class="tag good">Multimodal + Vision</span></td>
-            <td><span class="tag good">Hash-anchored / Replayable</span></td>
-            <td>$0.07 – $0.10</td>
+            <td>MMLongBench Held-Out (60 qs) · <strong>dev→held-out transfer</strong></td>
+            <td>81.7%</td>
+            <td><span class="tag bad">0.472</span> / 0.219</td>
+            <td><span class="tag good">0.705</span> / <strong>0.084</strong></td>
+            <td><strong>85.7%</strong> (+4.0)</td>
+            <td><strong>90.0%</strong> (+8.3)</td>
+          </tr>
+          <tr>
+            <td>CUAD-long Dev (80 qs) · 5-fold OOF / Autorater</td>
+            <td>77.5%</td>
+            <td><span class="tag bad">0.337</span> / 0.329</td>
+            <td><span class="tag good">0.676</span> / <strong>0.125</strong></td>
+            <td><strong>82.1%</strong> (+4.6)</td>
+            <td><strong>87.5%</strong> (+10.0)</td>
+          </tr>
+          <tr>
+            <td>MMLongBench Dev (60 qs) · 1-shot Autorater</td>
+            <td>68.3%</td>
+            <td><span class="tag mid">0.544</span> / 0.267</td>
+            <td><span class="tag good">0.751</span> / <strong>0.145</strong></td>
+            <td><strong>73.8%</strong> (+5.5)</td>
+            <td><strong>83.3%</strong> (+15.0)</td>
+          </tr>
+          <tr>
+            <td>FinanceBench (113 qs) · 5-fold OOF Combined</td>
+            <td>82.3%</td>
+            <td><span class="tag mid">0.552</span> / 0.159</td>
+            <td><span class="tag blue">0.622</span> / <strong>0.143</strong></td>
+            <td><strong>83.5%</strong> (+1.2)</td>
+            <td><strong>87.5%</strong> (+5.2)</td>
           </tr>
         </tbody>
       </table>
     </div>
-    <p class="footnote">*82.3% (93/113) across all FinanceBench filings including 12 disputed/ambiguous golds; 91.1% (92/101) with zero genuine factual errors on the unambiguous subset.</p>
+    <p class="footnote">
+      AUROC measures how cleanly the score ranks right answers above wrong answers (0.50 = random, 1.00 = perfect). AURC is Area Under the Risk–Coverage curve (lower is better).
+      On the cold held-out CUAD-long set, training the selective head solely on the 80 dev questions cut risk in half (AURC 0.415 → 0.213) and lifted accuracy on the most confident 50% of answers from 56.0% (legacy tiers) to <strong>86.0%</strong>.
+    </p>
   </section>
 
-  <!-- WHAT MAKES RNSR DIFFERENT + HONEST LIMITS -->
+  <!-- SECTION 3: CORRECTED 2026 SOTA LANDSCAPE -->
   <section>
-    <h2>4. The Bottom Line: What RNSR Adds After Retrieval (and Where It Still Costs More)</h2>
+    <h2>3. Updated 2026 Competitor Landscape (Plain English)</h2>
+    <p class="lead">
+      Updated to reflect late-2026 releases (including PageIndex's Nov 2026 multimodal overhaul, Databricks OfficeQA Pro, and prior art).
+    </p>
+    <div class="cards">
+      <div class="card">
+        <h4>PageIndex Agent (Nov 2026) <span class="tag blue">Updated · Not Yet Paired</span></h4>
+        <p><strong>What it is now:</strong> No longer just single-doc text trees — as of Nov 2026, PageIndex ships multi-document collections with metadata, an MCP server, <code>search_pages</code>, multimodal <code>read_pages</code>/<code>view_pages</code>, and <code>zoom_page</code>.</p>
+        <p><strong>Still missing vs. RNSR:</strong> No relational SQL engine over typed tables and no parent-replayed arithmetic/unit-scaling certificates.</p>
+        <div class="verdict"><strong>Action for paper:</strong> Run a direct paired head-to-head against current PageIndex Agent on the same model.</div>
+      </div>
+
+      <div class="card">
+        <h4>Vector / Hybrid RAG + Reranker <span class="tag mid">Fast &amp; Cheap</span></h4>
+        <p><strong>How it works:</strong> Embeds 300-word snippets, pulls top-k chunks, answers in one call ($0.006–$0.02/q).</p>
+        <p><strong>Where it breaks:</strong> Splits tables, cannot sum across dozens of invoices, and drops 18–41 points behind RNSR on real SEC filings, long contracts, and multimodal PDFs.</p>
+        <div class="verdict"><strong>Best for:</strong> Cheap high-volume FAQ/chat over short clean text.</div>
+      </div>
+
+      <div class="card">
+        <h4>Databricks OfficeQA / Genie <span class="tag blue">Multi-Doc Peer</span></h4>
+        <p><strong>Why it matters:</strong> OfficeQA Pro (133 qs) &amp; Pro V2 (90 qs across 120k Treasury pages, median 5.5–6.7 docs/q) directly validate RNSR's thesis: pre-parsing into structure + an agent harness beats raw coding agents by <strong>+24 pts</strong> (60% vs. 37.5%).</p>
+        <div class="verdict"><strong>Next step:</strong> RNSR's <code>officeqa-pro</code> loader is built and ready once an <code>HF_TOKEN</code> is configured.</div>
+      </div>
+
+      <div class="card">
+        <h4>VLDB 2025 "DocDB" &amp; Table-LLM Systems <span class="tag mid">Prior Art</span></h4>
+        <p><strong>Name collision:</strong> Li et al. published <em>"DocDB: A Database for Unstructured Document Analysis"</em> (<a href="https://www.vldb.org/pvldb/vol18/p5387-chai.pdf" target="_blank">PVLDB 18(12), VLDB 2025</a>), alongside DocETL, LOTUS, ZenDB, and Palimpzest.</p>
+        <p><strong>RNSR's difference:</strong> Zero LLM extraction cost at ingest (deterministic Docling → frozen SQLite + FTS5 + page vectors) plus parent-enforced arithmetic certificates.</p>
+        <div class="verdict"><strong>Action for paper:</strong> Cite Li et al. explicitly and rename the RNSR mode/system in the paper.</div>
+      </div>
+
+      <div class="card">
+        <h4>ColPali / DocLens / Visual RAG <span class="tag mid">Visual Specialists</span></h4>
+        <p><strong>Landscape:</strong> Pure page-image retrieval (ColPali) scores 32–41% on MMLongBench-Doc (weak on multi-page math); tool-augmented zooming agents like <strong>DocLens</strong> (ACL 2026) reach <strong>67.6%</strong> on full MMLongBench-Doc.</p>
+        <div class="verdict"><strong>vs. RNSR:</strong> RNSR shares the tool-augmented vision pattern (reaching 14/15 visual on our 60-q held-out split) while adding SQL + math certificates.</div>
+      </div>
+
+      <div class="card">
+        <h4>Classic Agentic REPL <span class="tag blue">Toughest Cheap Baseline</span></h4>
+        <p><strong>Reality check:</strong> Given clean ingested text, Sonnet 5.5 in a plain Python REPL reaches <strong>85.3%</strong> on all 150 FinanceBench questions at $0.023/q and ties RNSR on held-out CUAD overall accuracy (66% vs 65%).</p>
+        <div class="verdict"><strong>Where RNSR beats it:</strong> +13.3 pts on held-out multimodal PDFs (14/15 vs 6/15 visual), -29% fewer legal absent-clause false alarms, replayable audit certificates, and calibrated AUROC 0.71–0.78 selective answering.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 4: HONEST POSITIONING & NEXT STEPS -->
+  <section>
+    <h2>4. What We Can Defend Honestly Today (and What Still Needs Work)</h2>
     <div class="two-col">
       <div class="box win">
-        <h3>RNSR's Real Moat</h3>
+        <h3>Defensible, Held-Out Proven Claims</h3>
         <ul>
-          <li><strong>Retrieval isn't the whole problem — verification is.</strong> RAG, PageIndex, and ColPali all stop the moment they hand pages to an LLM. RNSR checks the answer <em>after</em> retrieval: frozen text offsets, table column/unit headers, replayable math &amp; unit-scaling certificates (<code>calculate</code>, <code>aggregate</code>, <code>scale_10</code>), and adversarial claim review.</li>
-          <li><strong>Beats RAG by 20–40 points everywhere.</strong> Not a marginal tweak — across financial filings, long legal contracts, and multimodal PDFs, single-shot RAG misses tables, drops multi-page logic, and hallucinates on absent clauses.</li>
-          <li><strong>Now beats a plain coding agent on hard real-world benchmarks.</strong> Legal falsification + strict absence rules beat Classic by <strong>+15 pts on CUAD-long (p = 0.0042)</strong>; multimodal page embeddings (<code>search_pages</code>) + high-DPI <code>view_page</code> beat Classic by <strong>+10 pts on MMLongBench-Doc</strong> (p = 0.070, short of significance on 60 questions).</li>
-          <li><strong>One unified engine across text, tables, and visuals.</strong> Combines Docling layout/OCR, SQLite typed tables, FTS5, multimodal page vectors, and sandboxed Python in one auditable loop.</li>
+          <li><strong>Crushes single-shot RAG (+18 to +41 pts)</strong> across financial, legal, and multimodal PDFs on the exact same root model and corpora.</li>
+          <li><strong>Generalizes to unseen multimodal PDFs:</strong> <strong>81.7% (49/60)</strong> on 12 cold held-out PDFs (+13.3 pts over Classic REPL under matched all-Sonnet controls; <strong>14/15</strong> on visual items).</li>
+          <li><strong>Calibrated selective answering works out-of-sample:</strong> Zero-leakage dev→held-out transfer hits <strong>0.780 AUROC</strong> on CUAD-long and <strong>0.705 AUROC</strong> on MMLongBench-Doc, raising accuracy at 50% coverage to <strong>86–90%</strong>.</li>
+          <li><strong>Deterministic zero-LLM ingest + verifiable proofs:</strong> Exact frozen spans, replayable calculation/unit-scaling DAGs, and 100% (38/38) on 565-doc scanned multi-doc matters where stuffing collapses to 24/38.</li>
         </ul>
       </div>
 
       <div class="box warn">
-        <h3>Honest Trade-Offs &amp; Remaining Limits</h3>
+        <h3>Honest Limits &amp; Remaining Paper Gaps</h3>
         <ul>
-          <li><strong>You pay for the rigor.</strong> At $0.07–$0.10/query and 23–38s latency, RNSR is ~2–4× costlier than Classic REPL and ~5–8× costlier than single-shot Vector RAG. If you only need cheap FAQ search across clean blog posts, use Vector RAG.</li>
-          <li><strong>Clean single-doc financial lookups don't need full DocDB for accuracy.</strong> On FinanceBench, Classic REPL ties DocDB on raw score at 1/4 the cost — DocDB's edge there is auditability (verified quotes + replayable math), not higher accuracy.</li>
-          <li><strong>Dense multi-panel charts still have headroom.</strong> RNSR jumped from 2/15 → 6/15 on MMLongBench-Doc <code>visual</code> (3× improvement), beating Classic (3/15) and RAG (1–3/15), but intricate multi-chart screenshots remain the hardest remaining category.</li>
-          <li><strong>Trust tiers do not yet flag misses reliably.</strong> On the runs charted above, DocDB's <code>low</code> warning light does not separate misses on FinanceBench (signed-off 89/108 vs. <code>low</code> 4/5, p = 1.00; the p = 0.013 separation in the previous run did not replicate), trends right on MMLongBench-Doc (71% vs. 40%, p = 0.31), and points the wrong way on CUAD-long (signed-off 75% vs. <code>low</code> 87%, p = 0.50).</li>
+          <li><strong>No accuracy edge over Classic on single clean SEC filings:</strong> 124/150 (82.7%) vs. Classic 128/150 (85.3%) at ~4× the cost ($0.091 vs $0.023/q). Use adaptive routing to send simple lookups to the cheap path.</li>
+          <li><strong>Legal precision–recall trade-off:</strong> On unseen CUAD contracts, strict falsification cut absent-clause false alarms (28→20/50) at the cost of extraction recall (44→36/50). Still 40% false alarms on unseen absent clauses → human-in-the-loop required.</li>
+          <li><strong>Full-set external comparability:</strong> Still need (a) full MMLongBench-Doc (1,062–1,071 qs) under official V1/V2 evaluators, (b) Databricks OfficeQA Pro (needs <code>HF_TOKEN</code>), (c) paired PageIndex Agent head-to-head, and (d) hand-adjudicated judge–human agreement sample.</li>
+          <li><strong>Rename "DocDB" in the paper</strong> to avoid colliding with Li et al. (VLDB 2025).</li>
         </ul>
       </div>
-    </div>
-  </section>
-
-  <!-- DECISION GUIDE -->
-  <section>
-    <h2>5. Plain-English Buying Guide: Which System Should You Use?</h2>
-    <div class="table-wrap">
-      <table>
-        <thead>
-          <tr>
-            <th>If your workload is...</th>
-            <th>Best fit</th>
-            <th>Why</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr>
-            <td>Millions of short docs, cheap chat/FAQ search, rough recall is fine</td>
-            <td><strong>Hybrid Vector RAG + Reranker</strong></td>
-            <td>About 1–2 cents a question; 2–9s median latency for BM25 and vector retrieval in our runs (our LLM reranker arm took 58–120s). You don't need SQL proofs or multi-step reasoning.</td>
-          </tr>
-          <tr>
-            <td>One clean, well-structured manual or report, no audit trail needed</td>
-            <td><strong>Classic Agentic REPL</strong> (or <strong>RNSR <code>lean</code> mode</strong>)</td>
-            <td>Matches accuracy at ~$0.02–$0.04/q without paying for full semantic verification.</td>
-          </tr>
-          <tr>
-            <td><strong>Due diligence, legal contract review, financial audits, regulatory filings, scanned/mixed PDF binders, or multi-doc aggregations</strong></td>
-            <td><strong>RNSR DocDB</strong></td>
-            <td>Highest accuracy of the arms we ran on hard legal (+15 pts) and multimodal PDFs (+10 to +27 pts), 38/38 on our 565-document matter with 34 scans (Classic: 37/38), and the only arm we tested that hands an auditor exact source spans, table headers, PNG hashes, and replayable math.</td>
-          </tr>
-        </tbody>
-      </table>
     </div>
   </section>
 

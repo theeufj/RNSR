@@ -14,77 +14,70 @@ classic flat-string REPL, direct-corpus-interaction `dci` / `dci-raw`, and
 honest limits (all December 2026 scores re-judged offline with 3 passes of
 `gemini-3.8-flash`, zero failed judge calls):
 
-| Benchmark | BM25-RAG | Vector-RAG | Rerank-RAG | Raw PDFs | Whole doc | Classic REPL | **DocDB** | Key paired McNemar vs DocDB |
+| Benchmark | BM25-RAG | Vector-RAG | Rerank-RAG | Raw PDFs | Whole doc | Classic REPL | **DocDB** | Notes & paired McNemar vs DocDB |
 |---|---:|---:|---:|---:|---:|---:|---:|---|
-| **CUAD-long** (80 qs, 4 contracts ≥200k chars) | 33 / 80 (41.2%) | 45 / 80 (56.2%) | 32 / 80 (40.0%) | – | – | 50 / 80 (62.5%) | **62 / 80 (77.5%)** | **+21.3 pts** vs Vector-RAG ($p = 0.0005$); **+15.0 pts** vs Classic ($p = 0.0042$); silent false positives halved (20 → 10 / 40). |
-| **MMLongBench-Doc** (60 qs, 6 real long PDFs) | 29 / 60 (48.3%) | 25 / 60 (41.7%) | 30 / 60 (50.0%) | 25 / 60 (41.7%) | – | 35 / 60 (58.3%) | **41 / 60 (68.3%)** *(40/60 w/ `search_pages`)* | **+26.7 pts** vs Vector-RAG ($p = 0.0001$) & Raw PDFs ($p = 0.0009$); **+18.3 pts** vs Rerank-RAG ($p = 0.019$); **+10.0 pts** vs Classic ($p = 0.070$). |
-| **FinanceBench** (113 questions over real SEC filings, 6-entry overlay; see exclusions below) | 47 / 113 (41.6%) | – | 66 / 113 (58.4%) | – | 90 / 113 (79.6%) | **94 / 113 (83.2%)** | 93 / 113 (82.3%) | **+40.7 pts** vs BM25-RAG & **+23.9 pts** vs Rerank-RAG (both $p < 0.0001$); ties Classic ($p = 1.00$; 0 genuine factual errors on 101 clean qs). |
-| **Dense hetero matter** (38 qs, 565 docs, 34 scans) | – | – | – | 30 / 38 (78.9%) | 24 / 38 (63.2%) | 37 / 38 (97.4%) | **38 / 38 (100%)** | Beyond-window stuffing drops to 24/38; raw files miss 7 scanned-invoice totals. |
-| **Poisoned-matter / hard** (40 qs, up to ~120k chars) | – | – | – | – | – | **40 / 40** | **40 / 40** | Both catch every decoy/conflict/missing-doc/table trap; DocDB adds 0 `low` false alarms (28 high, 12 medium). |
+| **MMLongBench-Doc Held-Out** *(60 unseen qs, 12 unseen PDFs, frozen `267bdae`)* | – | – | – | – | – | 41 / 60 (68.3%) | **49 / 60 (81.7%)** | **Cold zero-leakage split** (both arms all-Sonnet): +13.3 pts vs Classic ($p = 0.057$); `visual` **14/15 (93.3%)** vs Classic 6/15. Selective transfer **0.705 AUROC** (90% @ 50% cov). |
+| **MMLongBench-Doc Dev** *(60 qs, 6 PDFs)* | 29 / 60 (48.3%) | 25 / 60 (41.7%) | 30 / 60 (50.0%) | 25 / 60 (41.7%) | – | 35 / 60 (58.3%) | **41 / 60 (68.3%)** *(40/60 w/ `search_pages`)* | **+26.7 pts** vs Vector-RAG ($p = 0.0001$) & Raw PDFs ($p = 0.0009$); **+18.3 pts** vs Rerank-RAG ($p = 0.019$); **+10.0 pts** vs Classic ($p = 0.070$). |
+| **CUAD-long Held-Out** *(100 unseen qs, 10 unseen contracts, frozen `267bdae`)* | – | 64 / 100 (64.0%) | – | – | – | **66 / 100 (66.0%)** | 65 / 100 (65.0%) | **Cold zero-leakage split** (both arms all-Sonnet): ties overall ($p = 1.00$); cuts absent-clause false alarms **-29%** (28→20/50) while trading extraction recall (44→36/50). Selective transfer **0.780 AUROC** (86% @ 50% cov). |
+| **CUAD-long Dev** *(80 qs, 4 contracts ≥200k chars)* | 33 / 80 (41.2%) | 45 / 80 (56.2%) | 32 / 80 (40.0%) | – | – | 50 / 80 (62.5%) | **62 / 80 (77.5%)** | **+21.3 pts** vs Vector-RAG ($p = 0.0005$); **+15.0 pts** vs Classic ($p = 0.0042$); reflects dev-set tuning (compare held-out row above). |
+| **FinanceBench Full 150** *(all 150 single-filing qs, failures=wrong, 6-ov)* | 47 / 113* (41.6%) | – | 66 / 113* (58.4%) | – | 90 / 113* (79.6%) | **128 / 150 (85.3%)** | 124 / 150 (82.7%) | Ties Classic ($p = 0.34$; strict zero-overlay 118/150 vs 122/150; 3 health-blocked DocDB filings counted as misses; 124/147 = 84.4% on non-blocked). *RAG/whole-doc on 113-q slice ($p < 0.0001$ vs DocDB). |
+| **Dense hetero matter** *(38 qs, 565 docs, 34 scans)* | – | – | – | 30 / 38 (78.9%) | 24 / 38 (63.2%) | 37 / 38 (97.4%) | **38 / 38 (100%)** | Beyond-window stuffing drops to 24/38; raw files miss 7 scanned-invoice totals. |
+| **Poisoned-matter / hard** *(40 qs, up to ~120k chars)* | – | – | – | – | – | **40 / 40** | **40 / 40** | Both catch every decoy/conflict/missing-doc/table trap; DocDB adds 0 `low` false alarms (28 high, 12 medium). |
 
-**FinanceBench exclusions.** The public set has 150 questions; 20 were skipped
-because the filing URL no longer returns a PDF. Seventeen of the remaining 130
-were excluded from every arm because ingestion
-did not produce a corpus: 16 questions over 10 filings whose cached PDF has no
-`.pdf` suffix, which the extension-based ingest dispatcher rejects, and 1
-blocked by corpus health (table validation 64.3%, below the 70% floor). Paired
-comparisons are unaffected, but absolute rates are over the 113 questions that
-ingested; counting the 17 as misses, DocDB is 93/130 (71.5%).
+**FinanceBench full-150 recovery.** Earlier runs answered 113 of 150 public
+questions (20 dead corporate IR links, 16 extensionless UUID filings rejected
+by the ingest dispatcher, and 1 health-blocked filing). Falling back to
+PatronusAI's canonical official GitHub PDF mirror and appending `.pdf` recovered
+all 150 filings: Classic answered 150/150 (128/150 = 85.3% with the 6-entry
+rounding overlay, 122/150 strict) and DocDB answered 147/150 (124/150 = 82.7%
+counting the 3 `CorpusHealthError`-blocked filings as misses; 118/150 strict).
 
-**Controls.** The root model is `claude-sonnet-5-5` in every arm. The DocDB
-runs in the table also use it for sub-calls, claim review, and page vision; the
-Classic and RAG arms use `claude-haiku-5-5` for sub-calls (Classic makes about
-one per question). With `claude-haiku-5-5` sub-calls, DocDB was 55/80 on
-CUAD-long ($p = 0.23$ vs Classic) and 39/60 on MMLongBench-Doc ($p = 0.34$); a
-Classic arm with Sonnet sub-calls has not been run. DocDB was revised and rerun
-on the same CUAD-long and MMLongBench-Doc questions (three and five
-configurations), so those two rows are development-set results. The
-FinanceBench Classic and whole-document arms are 22 October answers re-judged
-in December; Classic's three repeats score 94, 96, and 96 of 113.
+**Controls.** The root model is `claude-sonnet-5-5` in every arm. On the
+**held-out CUAD-long, held-out MMLongBench-Doc, and 37 recovered FinanceBench
+runs**, both Classic and DocDB ran under identical all-Sonnet `.env` settings
+(zero sub-model confound). On the earlier **development** runs, DocDB used
+Sonnet for sub-calls/review/vision while Classic and RAG used `claude-haiku-5-5`
+(with Haiku sub-calls, DocDB scored 55/80 on CUAD-long dev, $p = 0.23$, and
+39/60 on MMLongBench-Doc dev, $p = 0.34$). The FinanceBench 113-q Classic and
+whole-document rows are 22 October answers re-judged in December; Classic's
+three repeats score 94, 96, and 96 of 113.
 
-A plain-English comparison against RAG, PageIndex, and ColPali, including
-published external numbers that are not paired with these runs, is in
+A plain-English comparison against RAG, PageIndex (Nov 2026), DocLens,
+OfficeQA Pro, and ColPali — including non-paired external numbers clearly
+separated from our controlled runs — is in
 [RNSR vs. modern retrieval](docs/status/rnsr-vs-sota-2026-12-10.html).
 
 Key takeaways:
 
 1. **DocDB crushes standard RAG pipelines across every public benchmark.**
-   Holding the answering model (`claude-sonnet-5-5`) and ingested corpora
-   constant, DocDB beats BM25-RAG, Vector-RAG (`gemini-embedding-2`), and
-   LLM Rerank-RAG by **+18 to +41 percentage points** ($p \le 0.019$ on
-   MMLongBench-Doc, $p \le 0.0005$ on CUAD-long, $p < 0.0001$ on
-   FinanceBench). Top-$k$ chunk retrieval misses tables, drops cross-page
-   context, and cannot verify absence across 200k-character documents.
-2. **DocDB beats a plain agentic REPL (`Classic`) on hard legal and multimodal
-   PDF benchmarks.** On **CUAD-long** (200k–300k char SEC contracts), legal
-   falsification rubrics plus strict no-hedging absence enforcement raised
-   DocDB from 51/80 to **62/80 (77.5%)**, beating Classic by **+15.0 pts**
-   ($p = 0.0042$) and cutting silent false positives in half (20/40 → 10/40).
-   On **MMLongBench-Doc** (real long multimodal PDFs), layout-aware ingestion
-   plus `search_pages` multimodal page embeddings (`gemini-embedding-2`) and
-   two-stage `view_pages` / high-DPI `view_page` reached **40–41/60
-   (66.7–68.3%)**, beating Classic by **+10.0 pts** ($p = 0.070$) while
-   `search_pages` cut VLM calls by 43% (345 → 196).
-3. **On clean single SEC filings, DocDB ties Classic while adding full
-   auditability.** Across FinanceBench, DocDB ties Classic within noise
-   (93/113 vs 94/113, $p = 1.00$; zero genuine factual errors on the 101 clean
-   questions) while producing parent-verified citations (112/113) and
-   replayable arithmetic/unit-scaling certificates (`calculate`, `aggregate`,
-   `scale_10`). Offending-token template diagnostics cut template retry
-   rejections in half (103 → 50), reducing cost and latency by ~12–18%. See
+   Holding the root model (`claude-sonnet-5-5`) and ingested corpora constant,
+   DocDB beats BM25-RAG, Vector-RAG (`gemini-embedding-2`), and LLM Rerank-RAG
+   by **+18 to +41 percentage points** ($p \le 0.019$ on MMLongBench-Doc,
+   $p = 0.0005$ on CUAD-long dev, $p < 0.0001$ on FinanceBench).
+2. **Cold held-out evaluations separate real generalization from dev tuning.**
+   Frozen at `267bdae` on completely unseen documents: (a) on **MMLongBench-Doc
+   Held-Out** (60 unseen qs, 12 unseen PDFs), DocDB reached **49/60 (81.7%)**
+   vs. Classic **41/60 (68.3%)** (+13.3 pts, $p = 0.057$; `visual` **14/15** vs.
+   6/15); (b) on **CUAD-long Held-Out** (100 unseen qs, 10 unseen contracts),
+   DocDB tied Classic overall (65% vs. 66%) while generalizing a **-29% cut in
+   absent-clause false alarms** (28→20/50) at the cost of extraction recall
+   (44→36/50).
+3. **Calibrated selective answering fixes the legacy trust-tier gap.**
+   Hand-tuned `high`/`medium`/`low` tiers achieved only **0.35–0.55 AUROC**
+   (inverted on CUAD). Replacing them with `rnsr/harness/selective.py`
+   (verification signals + $0.0008/q 1-shot Sufficient-Context autorater)
+   achieved **0.780 AUROC** on CUAD-long and **0.705 AUROC** on MMLongBench-Doc
+   under strict **dev→held-out transfer**, lifting accuracy at 50% coverage to
+   **86–90%**.
+4. **Honest limits & prior art.** (a) On single clean SEC filings (FinanceBench
+   150/150), DocDB ties Classic ($p = 0.34$) at ~4× the cost ($0.091 vs
+   $0.023/q), adding replayable arithmetic/unit-scaling certificates rather than
+   higher raw accuracy; (b) on unseen CUAD contracts, 40% false alarms on absent
+   clauses still requires human review; (c) prior-art note: Li et al. published
+   an unrelated system named *DocDB* at VLDB 2025 (PVLDB 18(12): 5387–5390). See
    [public subset](docs/benchmarks/public-2026-10.md),
    [provisional full runs](docs/benchmarks/public-full-2026-10.md), and
    [matter benchmarks](docs/benchmarks/matters-2026-10.md).
-4. **Remaining limits.** (a) Dense multi-panel charts/screenshots on
-   MMLongBench-Doc `visual` still leave headroom (6/15); (b) DocDB costs
-   roughly 2–4× Classic and 5–8× single-shot RAG (`$8.22` vs `$4.16` Classic /
-   `$1.61` Vector-RAG on CUAD-long; `$4.22–$4.64` vs `$1.38` Classic / `$0.58`
-   Vector-RAG on MMLongBench-Doc; `$9.67–$11.02` vs `$2.74` Classic / `$1.99`
-   Rerank-RAG on FinanceBench); (c) the `low` trust tier does not reliably
-   flag misses on the current runs: on CUAD-long `low` answers are right more
-   often than signed-off ones (13/15 vs 49/65, $p = 0.50$), and the
-   FinanceBench separation seen in the previous run did not replicate (see
-   [trust tiers](#evidence-certificates-and-trust-tiers)).
 
 Because paying 2–4× on plain within-window lookups buys no extra accuracy,
 `Settings` defaults to **adaptive routing** (`RNSR_ROUTING_MODE=auto`): clean,

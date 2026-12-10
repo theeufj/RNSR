@@ -50,7 +50,10 @@ def _pdf_readable(path: Path) -> bool:
 def _download(url: str, cache: Path, *, fallback_name: str | None = None) -> Path | None:
     import httpx
 
-    out = cache / (hashlib.md5(url.encode()).hexdigest()[:8] + "_" + url.split("/")[-1])
+    raw_name = url.split("/")[-1].split("?")[0] or "filing.pdf"
+    if not raw_name.lower().endswith(".pdf"):
+        raw_name += ".pdf"
+    out = cache / (hashlib.md5(url.encode()).hexdigest()[:8] + "_" + raw_name)
     if out.exists():
         if _pdf_readable(out):
             return out

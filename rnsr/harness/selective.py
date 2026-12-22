@@ -19,7 +19,6 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from scipy.optimize import minimize
 
 from rnsr.answer_semantics import is_negative
 from rnsr.harness.trajectory import read_trajectory
@@ -200,6 +199,8 @@ def fit_selective_head(
     l2: float = 1.0,
 ) -> SelectiveHead:
     """Fit L2-regularized logistic regression via L-BFGS-B (no sklearn needed)."""
+    from scipy.optimize import minimize
+
     mean = X.mean(axis=0)
     std = X.std(axis=0)
     std = np.where(std < 1e-8, 1.0, std)

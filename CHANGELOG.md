@@ -2,6 +2,7 @@
 
 ## 1.0.1 (2026-12-23)
 
+- Include SciPy in the evaluation and development extras for selective answering.
 - Simplify the PDF text filter to satisfy Ruff SIM102 while preserving blank-text handling.
 - Update Paper #3 and the accompanying slides with held-out results and calibration analysis.
 

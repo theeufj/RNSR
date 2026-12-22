@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.1 (2026-12-23)
+
+- Simplify the PDF text filter to satisfy Ruff SIM102 while preserving blank-text handling.
+- Update Paper #3 and the accompanying slides with held-out results and calibration analysis.
+
 ## 1.0.0 (2026-12-10)
 
 Promoted `1.0.0rc1` to stable `1.0.0` following completion of full-150

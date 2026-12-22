@@ -289,9 +289,8 @@ def parse_pdf(path: str | Path, doc_id: str | None = None, *, ocr: bool = False)
             parsed.elements.append(Element("heading", item.text, page, bbox, heading_level=level))
         elif isinstance(item, ListItem):
             parsed.elements.append(Element("list", item.text, page, bbox))
-        elif isinstance(item, TextItem):
-            if item.text and item.text.strip():
-                parsed.elements.append(Element("text", item.text, page, bbox))
+        elif isinstance(item, TextItem) and item.text and item.text.strip():
+            parsed.elements.append(Element("text", item.text, page, bbox))
 
     # Drop repeated small header/footer logos (same quantized bbox on >=3 pages).
     if raw_figures:
